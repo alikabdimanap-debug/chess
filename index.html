@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Шахматный Тренер 800 → 1200 | Chess.com Курс</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">♞</div>
+        <div>
+          <div class="brand-title">Chess Coach</div>
+          <div class="brand-sub">Путь 800 → 1200 Эло</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="nav-list">
+        <button class="nav-btn active" data-tab="dashboard">📊 Обзор и план</button>
+        <button class="nav-btn" data-tab="course">📚 Курс 800 → 1200</button>
+        <button class="nav-btn" data-tab="puzzles">⚡ Тренажёр тактики</button>
+        <button class="nav-btn" data-tab="endgames">♟️ Эндшпили (против бота)</button>
+        <button class="nav-btn" data-tab="analyzer">🔍 Разбор партий (Chess.com)</button>
+        <button class="nav-btn" data-tab="rules">📋 Шпаргалка роста</button>
+      </nav>
+
+      <div class="sidebar-progress">
+        <div class="prog-label">
+          <span>Прогресс курса</span>
+          <span id="sidebar-pct">0%</span>
+        </div>
+        <div class="prog-bar">
+          <div class="prog-fill" id="sidebar-fill" style="width: 0%"></div>
+        </div>
+        <div class="prog-elo" id="sidebar-xp">0 XP · Цель: 1200 Эло</div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <!-- 1. DASHBOARD -->
+      <section id="tab-dashboard" class="tab-section"></section>
+
+      <!-- 2. COURSE -->
+      <section id="tab-course" class="tab-section hidden"></section>
+
+      <!-- 3. PUZZLES -->
+      <section id="tab-puzzles" class="tab-section hidden"></section>
+
+      <!-- 4. ENDGAMES -->
+      <section id="tab-endgames" class="tab-section hidden"></section>
+
+      <!-- 5. ANALYZER -->
+      <section id="tab-analyzer" class="tab-section hidden"></section>
+
+      <!-- 6. RULES -->
+      <section id="tab-rules" class="tab-section hidden"></section>
+    </main>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
