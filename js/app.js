@@ -1,7 +1,10 @@
 import { ChessGame, parsePGN, analyzeGamePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js';
 import { ChessBoardUI } from './board-ui.js';
-import { MODULES, PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js';
+import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js';
+import { EXTRA_PUZZLES } from './puzzles-pack.js';
+import { OPENINGS } from './openings.js';
 
+const PUZZLES = [...CORE_PUZZLES, ...EXTRA_PUZZLES];
 const STORAGE_KEY = 'chess_coach_800_1200_v1';
 
 // Persistent user progress
@@ -12,6 +15,13 @@ let currentTab = 'dashboard';
 let activeLesson = null;
 let lessonBoard = null;
 let lessonGame = null;
+
+let activeOpening = OPENINGS[0];
+let openingBoard = null;
+let openingGame = null;
+let openingStepIdx = 0;
+let openingFreePlay = false;
+let openingLocked = false;
 
 let puzzleIdx = 0;
 let puzzleFilter = 'Все';
@@ -35,6 +45,7 @@ function loadState() {
       const parsed = JSON.parse(raw);
       return {
         completedLessons: parsed.completedLessons || [],
+        completedOpenings: parsed.completedOpenings || [],
         solvedPuzzles: parsed.solvedPuzzles || [],
         completedEndgames: parsed.completedEndgames || [],
         dailyChecks: parsed.dailyChecks || {},
@@ -46,6 +57,7 @@ function loadState() {
   } catch (_) {}
   return {
     completedLessons: [],
+    completedOpenings: [],
     solvedPuzzles: [],
     completedEndgames: [],
     dailyChecks: {},
@@ -67,8 +79,8 @@ function getAllLessons() {
 }
 
 function updateSidebarProgress() {
-  const totalItems = getAllLessons().length + PUZZLES.length + ENDGAME_DRILLS.length;
-  const doneItems = state.completedLessons.length + state.solvedPuzzles.length + state.completedEndgames.length;
+  const totalItems = getAllLessons().length + OPENINGS.length + PUZZLES.length + ENDGAME_DRILLS.length;
+  const doneItems = state.completedLessons.length + state.completedOpenings.length + state.solvedPuzzles.length + state.completedEndgames.length;
   const pct = totalItems ? Math.round((doneItems / totalItems) * 100) : 0;
 
   const pctEl = document.getElementById('sidebar-pct');
@@ -91,6 +103,7 @@ function switchTab(tab) {
 
   if (tab === 'dashboard') renderDashboard();
   else if (tab === 'course') renderCourse();
+  else if (tab === 'openings') renderOpenings();
   else if (tab === 'puzzles') renderPuzzles();
   else if (tab === 'endgames') renderEndgames();
   else if (tab === 'analyzer') renderAnalyzer();
@@ -123,6 +136,11 @@ function renderDashboard() {
         <div class="stat-label">Уроки курса</div>
         <div class="stat-value">${state.completedLessons.length} / ${allLessons.length}</div>
         <div class="stat-sub">5 модулей программы</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Дебюты изучены</div>
+        <div class="stat-value">${state.completedOpenings.length} / ${OPENINGS.length}</div>
+        <div class="stat-sub">Итальянская и Каро-Канн</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Решено задач</div>
@@ -356,6 +374,231 @@ function renderLessonView(el, lesson) {
       renderCourse();
     });
   }
+}
+
+// ==================== 2b. OPENINGS TRAINER (VS BOT) ====================
+function renderOpenings() {
+  const el = document.getElementById('tab-openings');
+  openingStepIdx = 0;
+  openingFreePlay = false;
+  openingLocked = false;
+
+  const op = activeOpening;
+
+  el.innerHTML = `
+    <div class="page-header">
+      <h1>📖 Тренажёр 2 дебютов (против бота)</h1>
+      <p>Отработай первые 6 ходов двух лучших дебютов для 800 → 1200 Эло (Итальянская за Белых и Каро-Канн за Чёрных), а затем доиграй миттельшпиль против бота!</p>
+    </div>
+
+    <div class="btn-row" style="margin-bottom: 18px;">
+      ${OPENINGS.map(o => `
+        <button class="btn btn-sm ${o.id === op.id ? 'btn-primary' : 'btn-outline'}" data-op="${o.id}">
+          ${state.completedOpenings.includes(o.id) ? '✅ ' : ''}${o.side === 'w' ? '⬜' : '⬛'} ${o.name}
+        </button>
+      `).join('')}
+    </div>
+
+    <div class="two-col">
+      <div class="board-panel">
+        <div id="opening-board"></div>
+        <div class="btn-row">
+          <button class="btn btn-secondary btn-sm" id="btn-op-reset">↺ Начать вариант заново</button>
+          <button class="btn btn-outline btn-sm" id="btn-op-hint">💡 Показать ход стрелкой</button>
+          <button class="btn btn-outline btn-sm" id="btn-op-flip">⇅ Перевернуть</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <span class="badge ${op.side === 'w' ? 'badge-green' : 'badge-blue'}">${op.badge}</span>
+          <span class="badge badge-amber" id="op-step-badge">Шаг 1 / ${op.steps.length}</span>
+        </div>
+        <h2>${op.name}</h2>
+        <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 12px;">${op.description}</p>
+
+        <div id="op-feedback" class="feedback feedback-info"></div>
+
+        <h3 style="margin-top: 16px;">Ходы варианта</h3>
+        <div class="move-list" id="op-moves"></div>
+      </div>
+    </div>
+  `;
+
+  el.querySelectorAll('button[data-op]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeOpening = OPENINGS.find(o => o.id === btn.dataset.op) || OPENINGS[0];
+      renderOpenings();
+    });
+  });
+
+  openingGame = new ChessGame(START_FEN);
+  const fbEl = el.querySelector('#op-feedback');
+  const badgeEl = el.querySelector('#op-step-badge');
+  const movesEl = el.querySelector('#op-moves');
+
+  const syncOpeningMoves = () => {
+    movesEl.innerHTML = openingGame.history.map((h, i) => {
+      const num = i % 2 === 0 ? `${Math.floor(i / 2) + 1}. ` : '';
+      return `<span class="move-chip">${num}${h.san}</span>`;
+    }).join('');
+  };
+
+  const playBotOpeningMove = (uci, nextPrompt) => {
+    openingLocked = true;
+    setTimeout(() => {
+      const bRes = openingGame.move(uci);
+      if (bRes) {
+        openingBoard.setGame(openingGame, { lastMove: { fromSq: bRes.fromSq, toSq: bRes.toSq }, arrows: [] });
+        syncOpeningMoves();
+      }
+      openingLocked = false;
+      if (nextPrompt) {
+        fbEl.className = 'feedback feedback-info';
+        fbEl.innerHTML = nextPrompt;
+      }
+    }, 380);
+  };
+
+  openingBoard = new ChessBoardUI(el.querySelector('#opening-board'), {
+    game: openingGame,
+    orientation: op.side,
+    allowedColor: op.side,
+    onMove: (moveSpec) => {
+      if (openingLocked) return;
+
+      // Free play mode after completing opening steps
+      if (openingFreePlay) {
+        const res = openingGame.move(moveSpec);
+        if (!res) return;
+        openingBoard.setGame(openingGame, { lastMove: { fromSq: res.fromSq, toSq: res.toSq }, arrows: [] });
+        syncOpeningMoves();
+
+        if (openingGame.isCheckmate()) {
+          fbEl.className = 'feedback feedback-success';
+          fbEl.innerHTML = '<strong>🏆 МАТ! Отличная партия!</strong>';
+          return;
+        }
+        if (openingGame.isGameOver()) {
+          fbEl.className = 'feedback feedback-warn';
+          fbEl.innerHTML = '<strong>Партия завершена (ничья).</strong>';
+          return;
+        }
+
+        openingLocked = true;
+        fbEl.className = 'feedback feedback-info';
+        fbEl.textContent = 'Свободная игра: бот отвечает...';
+        setTimeout(() => {
+          const best = openingGame.findBestMove(2);
+          if (best.move) {
+            const bRes = openingGame.move(best.move.uci);
+            openingBoard.setGame(openingGame, { lastMove: { fromSq: bRes.fromSq, toSq: bRes.toSq } });
+            syncOpeningMoves();
+          }
+          openingLocked = false;
+          if (openingGame.isCheckmate()) {
+            fbEl.className = 'feedback feedback-error';
+            fbEl.innerHTML = '<strong>Бот поставил мат.</strong> Нажми «Начать вариант заново» и попробуй снова!';
+          } else {
+            fbEl.className = 'feedback feedback-info';
+            fbEl.textContent = `Свободная игра: твой ход (#${openingGame.fullmove}). Проверяй ШВН!`;
+          }
+        }, 320);
+        return;
+      }
+
+      // Guided opening drill mode
+      const step = op.steps[openingStepIdx];
+      const uci = moveSpec.from + moveSpec.to + (moveSpec.promotion || '');
+      const res = openingGame.move(moveSpec);
+      if (!res) return;
+
+      if (uci === step.playerMove) {
+        openingBoard.setGame(openingGame, {
+          lastMove: { fromSq: res.fromSq, toSq: res.toSq },
+          arrows: [{ fromSq: res.fromSq, toSq: res.toSq, color: 'green' }],
+        });
+        syncOpeningMoves();
+        openingStepIdx++;
+
+        if (openingStepIdx >= op.steps.length) {
+          openingFreePlay = true;
+          badgeEl.textContent = 'Вариант пройден! ✓';
+          badgeEl.className = 'badge badge-green';
+          fbEl.className = 'feedback feedback-success';
+          fbEl.innerHTML = `<strong>🎉 Дебют освоен!</strong> ${step.explain}<br><br><em>Теперь можешь продолжить играть эту позицию против бота или выбрать следующий дебют сверху!</em>`;
+
+          if (!state.completedOpenings.includes(op.id)) {
+            state.completedOpenings.push(op.id);
+            state.xp += 35;
+            saveState();
+          }
+
+          // Let bot make first free-play move immediately
+          openingLocked = true;
+          setTimeout(() => {
+            const best = openingGame.findBestMove(2);
+            if (best.move) {
+              const bRes = openingGame.move(best.move.uci);
+              openingBoard.setGame(openingGame, { lastMove: { fromSq: bRes.fromSq, toSq: bRes.toSq } });
+              syncOpeningMoves();
+            }
+            openingLocked = false;
+          }, 600);
+        } else {
+          badgeEl.textContent = `Шаг ${openingStepIdx + 1} / ${op.steps.length}`;
+          fbEl.className = 'feedback feedback-success';
+          fbEl.innerHTML = `<strong>Верно (${res.san})!</strong> ${step.explain}`;
+
+          const nextStep = op.steps[openingStepIdx];
+          if (step.botReply) {
+            playBotOpeningMove(
+              step.botReply,
+              `<strong>Отлично!</strong> ${step.explain}<br><br>👉 ${nextStep.prompt}`
+            );
+          }
+        }
+      } else {
+        openingBoard.setGame(openingGame, { lastMove: { fromSq: res.fromSq, toSq: res.toSq } });
+        fbEl.className = 'feedback feedback-error';
+        fbEl.innerHTML = `<strong>Другой ход (${res.san}).</strong> По плану этого дебюта здесь лучше другой ход. ${step.prompt}`;
+        setTimeout(() => {
+          openingGame.undo();
+          openingBoard.setGame(openingGame, { lastMove: null });
+        }, 650);
+      }
+    },
+  });
+
+  // If playing Black, bot plays 1. e4 first
+  if (op.startBotMove) {
+    fbEl.innerHTML = 'Бот делает первый ход...';
+    playBotOpeningMove(op.startBotMove, `👉 ${op.steps[0].prompt}`);
+  } else {
+    fbEl.innerHTML = `👉 ${op.steps[0].prompt}`;
+  }
+
+  el.querySelector('#btn-op-reset').addEventListener('click', () => renderOpenings());
+  el.querySelector('#btn-op-flip').addEventListener('click', () => openingBoard.flip());
+  el.querySelector('#btn-op-hint').addEventListener('click', () => {
+    if (openingLocked) return;
+    if (openingFreePlay) {
+      const best = openingGame.findBestMove(2);
+      if (best.move) {
+        const san = openingGame.moveToSan(best.move);
+        openingBoard.setArrows([{ fromSq: best.move.fromSq, toSq: best.move.toSq, color: 'blue' }]);
+        fbEl.className = 'feedback feedback-warn';
+        fbEl.innerHTML = `<strong>Подсказка тренера:</strong> Попробуй ход <b>${san}</b>.`;
+      }
+      return;
+    }
+    const step = op.steps[openingStepIdx];
+    if (step) {
+      openingBoard.setArrows([{ fromSq: step.playerMove.slice(0, 2), toSq: step.playerMove.slice(2, 4), color: 'amber' }]);
+      fbEl.className = 'feedback feedback-warn';
+      fbEl.innerHTML = `<strong>Подсказка:</strong> ${step.prompt}`;
+    }
+  });
 }
 
 // ==================== 3. TACTICS PUZZLES ====================
@@ -980,3 +1223,52 @@ document.querySelectorAll('.nav-btn').forEach(btn => {
 // Init
 updateSidebarProgress();
 switchTab('dashboard');
+
+// Programmatic self-verification hook for automated testing
+window.__verifyAllContent = () => {
+  const errors = [];
+  // 1. Verify all lessons
+  for (const l of getAllLessons()) {
+    const g = new ChessGame(l.fen);
+    if (g.inCheck(g.turn)) errors.push(`Lesson ${l.id}: side-to-move starts in check!`);
+    for (const sol of l.solution) {
+      const g2 = new ChessGame(l.fen);
+      if (!g2.move(sol)) errors.push(`Lesson ${l.id}: illegal solution ${sol}`);
+    }
+  }
+  // 2. Verify all 64 puzzles
+  for (const p of PUZZLES) {
+    const g = new ChessGame(p.fen);
+    if (g.inCheck(g.turn)) errors.push(`Puzzle ${p.id}: side-to-move starts in check! (${p.fen})`);
+    const opp = g.turn === 'w' ? 'b' : 'w';
+    if (g.inCheck(opp)) errors.push(`Puzzle ${p.id}: opponent already in check! (${p.fen})`);
+    for (const sol of p.solution) {
+      const g2 = new ChessGame(p.fen);
+      const res = g2.move(sol);
+      if (!res) {
+        errors.push(`Puzzle ${p.id}: illegal solution ${sol}`);
+      } else if (p.category === 'Мат в 1' && !g2.isCheckmate()) {
+        errors.push(`Puzzle ${p.id}: categorized as Мат в 1, but ${sol} (${res.san}) is NOT checkmate!`);
+      }
+    }
+  }
+  // 3. Verify all openings
+  for (const op of OPENINGS) {
+    const g = new ChessGame(START_FEN);
+    if (op.startBotMove && !g.move(op.startBotMove)) {
+      errors.push(`Opening ${op.id}: illegal startBotMove ${op.startBotMove}`);
+    }
+    for (let i = 0; i < op.steps.length; i++) {
+      const st = op.steps[i];
+      if (!g.move(st.playerMove)) errors.push(`Opening ${op.id} step ${i + 1}: illegal playerMove ${st.playerMove}`);
+      if (st.botReply && !g.move(st.botReply)) errors.push(`Opening ${op.id} step ${i + 1}: illegal botReply ${st.botReply}`);
+    }
+  }
+  return {
+    totalLessons: getAllLessons().length,
+    totalPuzzles: PUZZLES.length,
+    totalOpenings: OPENINGS.length,
+    errorCount: errors.length,
+    errors,
+  };
+};
