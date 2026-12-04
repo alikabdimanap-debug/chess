@@ -739,7 +739,7 @@ export class ChessGame {
       return 0; // Stalemate
     }
     if (depth === 0) {
-      return this.evaluate();
+      return this._quiesce(alpha, beta, maximizing, 4);
     }
 
     // Move ordering for faster pruning
@@ -771,6 +771,52 @@ export class ChessGame {
         if (beta <= alpha) break;
       }
       return minEval;
+    }
+  }
+
+  // Quiescence search: resolves all tactical captures/promotions so exchanges are never misread as blunders
+  _quiesce(alpha, beta, maximizing, qDepth) {
+    const standPat = this.evaluate();
+    if (qDepth <= 0) return standPat;
+
+    if (maximizing) {
+      if (standPat >= beta) return beta;
+      if (standPat > alpha) alpha = standPat;
+
+      const captures = this.legalMoves().filter(m => m.captured || m.promotion);
+      captures.sort((a, b) => {
+        const sA = (a.captured ? PIECE_VALUES[a.captured] * 10 - PIECE_VALUES[a.piece] : 0) + (a.promotion ? 800 : 0);
+        const sB = (b.captured ? PIECE_VALUES[b.captured] * 10 - PIECE_VALUES[b.piece] : 0) + (b.promotion ? 800 : 0);
+        return sB - sA;
+      });
+
+      for (const m of captures) {
+        const prev = this.makeMoveRaw(m);
+        const score = this._quiesce(alpha, beta, false, qDepth - 1);
+        this.unmakeMoveRaw(m, prev);
+        if (score >= beta) return beta;
+        if (score > alpha) alpha = score;
+      }
+      return alpha;
+    } else {
+      if (standPat <= alpha) return alpha;
+      if (standPat < beta) beta = standPat;
+
+      const captures = this.legalMoves().filter(m => m.captured || m.promotion);
+      captures.sort((a, b) => {
+        const sA = (a.captured ? PIECE_VALUES[a.captured] * 10 - PIECE_VALUES[a.piece] : 0) + (a.promotion ? 800 : 0);
+        const sB = (b.captured ? PIECE_VALUES[b.captured] * 10 - PIECE_VALUES[b.piece] : 0) + (b.promotion ? 800 : 0);
+        return sB - sA;
+      });
+
+      for (const m of captures) {
+        const prev = this.makeMoveRaw(m);
+        const score = this._quiesce(alpha, beta, true, qDepth - 1);
+        this.unmakeMoveRaw(m, prev);
+        if (score <= alpha) return alpha;
+        if (score < beta) beta = score;
+      }
+      return beta;
     }
   }
 }

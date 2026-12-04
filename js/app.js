@@ -1,8 +1,8 @@
-import { ChessGame, parsePGN, analyzeGamePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=3';
-import { ChessBoardUI } from './board-ui.js?v=3';
-import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=3';
-import { EXTRA_PUZZLES } from './puzzles-pack.js?v=3';
-import { OPENINGS } from './openings.js?v=3';
+import { ChessGame, parsePGN, analyzeGamePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=4';
+import { ChessBoardUI } from './board-ui.js?v=4';
+import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=4';
+import { EXTRA_PUZZLES } from './puzzles-pack.js?v=4';
+import { OPENINGS } from './openings.js?v=4';
 
 const PUZZLES = [...CORE_PUZZLES, ...EXTRA_PUZZLES];
 const STORAGE_KEY = 'chess_coach_800_1200_v1';
