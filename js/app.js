@@ -1,8 +1,9 @@
-import { ChessGame, parsePGN, analyzeGamePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=4';
-import { ChessBoardUI } from './board-ui.js?v=4';
-import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=4';
-import { EXTRA_PUZZLES } from './puzzles-pack.js?v=4';
-import { OPENINGS } from './openings.js?v=4';
+import { ChessGame, parsePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=5';
+import { analyzeGamePro } from './stockfish-analyzer.js?v=5';
+import { ChessBoardUI } from './board-ui.js?v=5';
+import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=5';
+import { EXTRA_PUZZLES } from './puzzles-pack.js?v=5';
+import { OPENINGS } from './openings.js?v=5';
 
 const PUZZLES = [...CORE_PUZZLES, ...EXTRA_PUZZLES];
 const STORAGE_KEY = 'chess_coach_800_1200_v1';
@@ -917,6 +918,16 @@ function renderAnalyzer() {
       </div>
     </div>
 
+    <div id="sf-progress" class="sf-progress-bar hidden">
+      <div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:6px;">
+        <span id="sf-progress-text">Подключаем Stockfish 10...</span>
+        <span id="sf-progress-pct">0%</span>
+      </div>
+      <div class="prog-bar" style="margin-bottom:0;">
+        <div class="prog-fill" id="sf-progress-fill" style="width: 0%"></div>
+      </div>
+    </div>
+
     <div id="analyzer-workspace" class="${analyzedData ? '' : 'hidden'}">
       <div class="two-col">
         <div class="board-panel">
@@ -936,12 +947,15 @@ function renderAnalyzer() {
 
         <div class="card">
           <div id="analyzer-header" style="margin-bottom: 12px;"></div>
-          <div id="analyzer-comment" class="feedback feedback-info">Выбери ход в списке или используй стрелки ← →</div>
+          <div id="analyzer-graph" class="eval-graph-wrap"></div>
+          <div id="analyzer-comment" class="feedback feedback-info">Выбери ход в списке или кликни по графику оценки!</div>
 
-          <h3 style="margin-top: 16px;">Ходы партии <span style="font-size:12px; color:var(--text-secondary); font-weight:400;">(красная рамка = зевок, жёлтая = ошибка)</span></h3>
+          <h3 style="margin-top: 14px;">Ходы партии</h3>
           <div class="move-list" id="analyzer-moves"></div>
 
-          <h3 style="margin-top: 16px;">Выводы тренера по партии</h3>
+          <div id="analyzer-table-wrap"></div>
+
+          <h3 style="margin-top: 14px;">Выводы тренера по партии</h3>
           <div class="theory-list" id="analyzer-tips"></div>
         </div>
       </div>
@@ -950,17 +964,39 @@ function renderAnalyzer() {
 
   const pgnInput = el.querySelector('#pgn-input');
   const colorSelect = el.querySelector('#analyzer-color');
+  const sfProgBox = el.querySelector('#sf-progress');
+  const sfProgText = el.querySelector('#sf-progress-text');
+  const sfProgPct = el.querySelector('#sf-progress-pct');
+  const sfProgFill = el.querySelector('#sf-progress-fill');
+  let isAnalyzing = false;
 
-  const runAnalysis = (pgnText, playerColor) => {
+  const runAnalysis = async (pgnText, playerColor) => {
+    if (isAnalyzing) return;
     const parsed = parsePGN(pgnText);
     if (!parsed.moves.length) {
       alert('Не удалось прочитать ходы из PGN. Проверь формат и попробуй ещё раз.');
       return;
     }
-    const analysis = analyzeGamePGN(parsed, playerColor, 2);
-    analyzedData = { parsed, analysis, playerColor };
-    analyzerPly = 0;
-    renderAnalyzerWorkspace();
+    isAnalyzing = true;
+    sfProgBox.classList.remove('hidden');
+    sfProgText.textContent = 'Запускаем Stockfish 10...';
+    sfProgPct.textContent = '0%';
+    sfProgFill.style.width = '0%';
+
+    try {
+      const analysis = await analyzeGamePro(parsed, playerColor, (done, total, msg) => {
+        const pct = total > 0 ? Math.round((done / total) * 100) : 100;
+        sfProgText.textContent = msg;
+        sfProgPct.textContent = `${pct}%`;
+        sfProgFill.style.width = `${pct}%`;
+      });
+      analyzedData = { parsed, analysis, playerColor };
+      analyzerPly = 0;
+      renderAnalyzerWorkspace();
+    } finally {
+      isAnalyzing = false;
+      sfProgBox.classList.add('hidden');
+    }
   };
 
   el.querySelector('#btn-run-analyze').addEventListener('click', () => {
@@ -1026,39 +1062,134 @@ function renderAnalyzer() {
   }
 }
 
+function renderEvalGraph(plies, activePly) {
+  const wrap = document.getElementById('analyzer-graph');
+  if (!wrap || !plies.length) return;
+
+  const W = 500;
+  const H = 78;
+  const n = plies.length;
+  const xAt = (idx) => (idx / n) * W;
+  const yAt = (winPct) => H - (Math.max(4, Math.min(96, winPct)) / 100) * H;
+
+  let pts = `0,${H / 2}`;
+  plies.forEach((p, idx) => {
+    pts += ` ${xAt(idx + 1).toFixed(1)},${yAt(p.winPctWhite ?? 50).toFixed(1)}`;
+  });
+  const areaPts = `0,${H} ${pts} ${W},${H}`;
+
+  const dots = plies.map((p, idx) => {
+    if (p.tag !== 'blunder' && p.tag !== 'miss' && p.tag !== 'mistake') return '';
+    const fill = p.tag === 'blunder' ? '#ef4444' : p.tag === 'miss' ? '#f97316' : '#f59e0b';
+    return `<circle cx="${xAt(idx + 1).toFixed(1)}" cy="${yAt(p.winPctWhite ?? 50).toFixed(1)}" r="3.4" fill="${fill}" />`;
+  }).join('');
+
+  const curX = xAt(activePly).toFixed(1);
+  const curY = activePly === 0 ? H / 2 : yAt(plies[activePly - 1].winPctWhite ?? 50);
+
+  wrap.innerHTML = `
+    <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-secondary); margin-bottom:4px;">
+      <span>График преимущества (кликай по точкам)</span>
+      <span>⬜ Белые сверху · ⬛ Чёрные снизу</span>
+    </div>
+    <svg class="eval-graph-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" id="eval-graph-svg">
+      <rect x="0" y="0" width="${W}" height="${H}" fill="#1e293b" />
+      <polygon points="${areaPts}" fill="rgba(248, 250, 252, 0.85)" />
+      <line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="rgba(148,163,184,0.45)" stroke-dasharray="4 4" stroke-width="1" />
+      <polyline points="${pts}" fill="none" stroke="#10b981" stroke-width="1.8" />
+      ${dots}
+      <line x1="${curX}" y1="0" x2="${curX}" y2="${H}" stroke="#3b82f6" stroke-width="2" />
+      <circle cx="${curX}" cy="${curY.toFixed(1)}" r="4.5" fill="#3b82f6" stroke="#fff" stroke-width="1.5" />
+    </svg>
+  `;
+
+  const svg = wrap.querySelector('#eval-graph-svg');
+  svg.addEventListener('click', (e) => {
+    const rect = svg.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const targetPly = Math.round(ratio * n);
+    goToAnalyzerPly(targetPly);
+  });
+}
+
 function renderAnalyzerWorkspace() {
   const ws = document.getElementById('analyzer-workspace');
   if (!ws || !analyzedData) return;
   ws.classList.remove('hidden');
 
   const { parsed, analysis, playerColor } = analyzedData;
-  const { summary, plies } = analysis;
+  const { summary, plies, accuracy, estElo, counts, engineLabel } = analysis;
 
   document.getElementById('analyzer-header').innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
       <div>
         <div style="font-weight:700; font-size:16px;">${parsed.headers.White || 'Белые'} vs ${parsed.headers.Black || 'Чёрные'}</div>
         <div style="font-size:12px; color:var(--text-secondary);">Результат: ${parsed.headers.Result || '*'} · Ходов: ${plies.length}</div>
       </div>
-      <div style="display:flex; gap:6px; flex-wrap:wrap;">
-        <span class="badge badge-red">Зевки: ${summary.blunders}</span>
-        <span class="badge badge-amber">Ошибки: ${summary.mistakes}</span>
-        <span class="badge badge-green">Хорошие: ${summary.goodMoves}</span>
+      <span class="badge badge-blue">⚡ ${engineLabel || 'Stockfish'}</span>
+    </div>
+    <div class="review-acc-grid">
+      <div class="acc-box ${playerColor === 'w' ? 'is-player' : ''}">
+        <div>
+          <div style="font-size:12px; color:var(--text-secondary);">⬜ ${parsed.headers.White || 'Белые'}</div>
+          <div style="font-size:11px; color:var(--text-secondary);">Уровень партии ~${estElo?.w || 800} Эло</div>
+        </div>
+        <div class="acc-score">${accuracy?.w ?? 0}%</div>
+      </div>
+      <div class="acc-box ${playerColor === 'b' ? 'is-player' : ''}">
+        <div>
+          <div style="font-size:12px; color:var(--text-secondary);">⬛ ${parsed.headers.Black || 'Чёрные'}</div>
+          <div style="font-size:11px; color:var(--text-secondary);">Уровень партии ~${estElo?.b || 800} Эло</div>
+        </div>
+        <div class="acc-score">${accuracy?.b ?? 0}%</div>
       </div>
     </div>
   `;
+
+  const rows = [
+    ['⭐ Лучший', 'best', '#10b981'],
+    ['👍 Отличный', 'excellent', '#34d399'],
+    ['✅ Хороший', 'good', '#94a3b8'],
+    ['❓ Неточность', 'inaccuracy', '#eab308'],
+    ['❌ Ошибка', 'mistake', '#f59e0b'],
+    ['⁉️ Упущенная победа', 'miss', '#f97316'],
+    ['❓❓ Зевок', 'blunder', '#ef4444'],
+  ];
+
+  const tableWrap = document.getElementById('analyzer-table-wrap');
+  if (tableWrap && counts) {
+    tableWrap.innerHTML = `
+      <h3 style="margin-top:14px;">Сводка ходов (как на Chess.com)</h3>
+      <table class="review-table">
+        <thead>
+          <tr><th>⬜ Белые</th><th>Категория</th><th>⬛ Чёрные</th></tr>
+        </thead>
+        <tbody>
+          ${rows.map(([lbl, key, col]) => `
+            <tr>
+              <td style="font-weight:700; color:${col}">${counts.w[key] || 0}</td>
+              <td>${lbl}</td>
+              <td style="font-weight:700; color:${col}">${counts.b[key] || 0}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  }
 
   document.getElementById('analyzer-tips').innerHTML = summary.tips
     .map(t => `<div class="theory-item">${t}</div>`)
     .join('');
 
+  const iconMap = { blunder: '??', miss: '⁉', mistake: '?', inaccuracy: '?!', best: '★' };
   const movesEl = document.getElementById('analyzer-moves');
   movesEl.innerHTML = '';
   plies.forEach((p, idx) => {
     const chip = document.createElement('button');
     chip.className = `move-chip tag-${p.tag}`;
     chip.dataset.ply = idx + 1;
-    chip.textContent = `${p.color === 'w' ? p.moveNum + '.' : ''} ${p.san}`;
+    const suf = iconMap[p.tag] ? ` ${iconMap[p.tag]}` : '';
+    chip.textContent = `${p.color === 'w' ? p.moveNum + '.' : ''} ${p.san}${suf}`;
     chip.addEventListener('click', () => goToAnalyzerPly(idx + 1));
     movesEl.appendChild(chip);
   });
@@ -1093,10 +1224,12 @@ function goToAnalyzerPly(ply) {
   const evalWhiteEl = document.getElementById('eval-white');
   const evalLabelEl = document.getElementById('eval-label');
 
+  renderEvalGraph(plies, ply);
+
   if (ply === 0) {
     analyzerBoard.setGame(new ChessGame(parsed.startFen), { lastMove: null, arrows: [] });
     commentEl.className = 'feedback feedback-info';
-    commentEl.textContent = 'Начальная позиция. Нажимай «Вперёд ▶» или клавишу → на клавиатуре, чтобы разбирать партию.';
+    commentEl.textContent = 'Начальная позиция. Нажимай «Вперёд ▶», клавиши ← → или кликай по точкам на графике оценки!';
     evalWhiteEl.style.width = '50%';
     evalLabelEl.textContent = '0.0';
     return;
@@ -1104,18 +1237,19 @@ function goToAnalyzerPly(ply) {
 
   const p = plies[ply - 1];
   const g = new ChessGame(p.fenAfter);
-  const isError = p.tag === 'blunder' || p.tag === 'mistake' || p.tag === 'inaccuracy';
+  const isError = p.tag === 'blunder' || p.tag === 'miss' || p.tag === 'mistake' || p.tag === 'inaccuracy';
   const threatArrows = [];
-  if ((p.tag === 'blunder' || p.tag === 'mistake') && p.refutationMove) {
+  if ((p.tag === 'blunder' || p.tag === 'miss' || p.tag === 'mistake') && p.refutationMove) {
     threatArrows.push({ fromSq: p.refutationMove.fromSq, toSq: p.refutationMove.toSq, color: 'red' });
   }
 
   analyzerBoard.setGame(g, { lastMove: { fromSq: p.fromSq, toSq: p.toSq }, arrows: threatArrows });
 
-  const cp = Math.max(-1000, Math.min(1000, p.evalAfter));
-  const whitePct = Math.round(50 + (cp / 1000) * 45);
-  evalWhiteEl.style.width = `${whitePct}%`;
-  if (Math.abs(p.evalAfter) >= 80000) {
+  const whitePct = p.winPctWhite ?? Math.round(50 + (Math.max(-1000, Math.min(1000, p.evalAfter)) / 1000) * 45);
+  evalWhiteEl.style.width = `${Math.max(4, Math.min(96, whitePct))}%`;
+  if (p.mateAfter !== null && p.mateAfter !== undefined) {
+    evalLabelEl.textContent = p.mateAfter === 0 ? '#' : (p.mateAfter > 0 ? `+M${p.mateAfter}` : `-M${Math.abs(p.mateAfter)}`);
+  } else if (Math.abs(p.evalAfter) >= 80000) {
     evalLabelEl.textContent = p.evalAfter > 0 ? '+M' : '-M';
   } else {
     const scoreTxt = (p.evalAfter / 100).toFixed(1);
@@ -1124,16 +1258,20 @@ function goToAnalyzerPly(ply) {
 
   const clsMap = {
     blunder: 'feedback-error',
+    miss: 'feedback-error',
     mistake: 'feedback-warn',
     inaccuracy: 'feedback-warn',
     best: 'feedback-success',
+    excellent: 'feedback-success',
     good: 'feedback-info',
   };
   const labelMap = {
-    blunder: '❌ Зевок',
-    mistake: '⚠️ Ошибка',
-    inaccuracy: '💡 Неточность',
+    blunder: '❓❓ Зевок',
+    miss: '⁉️ Упущенная победа',
+    mistake: '❌ Ошибка',
+    inaccuracy: '❓ Неточность',
     best: '⭐ Лучший ход',
+    excellent: '👍 Отличный ход',
     good: '✅ Хороший ход',
   };
   commentEl.className = `feedback ${clsMap[p.tag] || 'feedback-info'}`;
