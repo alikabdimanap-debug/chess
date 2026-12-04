@@ -819,11 +819,54 @@ export function parsePGN(pgnText) {
   return { headers, startFen: headers.FEN || START_FEN, moves };
 }
 
+const PIECE_ACC_RU = {
+  p: 'пешку',
+  n: 'коня',
+  b: 'слона',
+  r: 'ладью',
+  q: 'ферзя',
+  k: 'короля',
+};
+
+function explainWhyBetter(gameBefore, bestMove, bestSan, hangingBefore, refutationSan, loss) {
+  if (!bestMove || !bestSan) return '';
+  if (bestSan.endsWith('#')) {
+    return `Ход ${bestSan} ставит мгновенный мат!`;
+  }
+  if (bestMove.castle) {
+    return `Ход ${bestSan} (рокировка) уводит короля из центра в безопасность и сразу подключает ладью в игру.`;
+  }
+  if (bestMove.promotion) {
+    return `Ход ${bestSan} превращает пешку в сильную фигуру и решает исход партии.`;
+  }
+  if (bestMove.captured) {
+    const capName = PIECE_ACC_RU[bestMove.captured] || 'фигуру';
+    const checkBonus = bestSan.includes('+') ? ' с шахом' : '';
+    return `Ход ${bestSan} выигрывает материал — забирает ${capName} на ${bestMove.toSq}${checkBonus}.`;
+  }
+  const savedHanging = hangingBefore.find(h => h.sq === bestMove.fromSq);
+  if (savedHanging) {
+    return `Ход ${bestSan} спасает твою незащищённую фигуру (${PIECE_ACC_RU[savedHanging.piece]} с ${savedHanging.sq}) из-под боя!`;
+  }
+  if (bestSan.includes('+')) {
+    return `Ход ${bestSan} даёт активный шах, перехватывает инициативу и не даёт сопернику реализовать угрозы.`;
+  }
+  const movedPiece = gameBefore.get(bestMove.fromSq);
+  const startRank = movedPiece?.color === 'w' ? '1' : '8';
+  if (gameBefore.fullmove <= 10 && movedPiece && (movedPiece.type === 'n' || movedPiece.type === 'b') && bestMove.fromSq[1] === startRank) {
+    return `Ход ${bestSan} развивает ${PIECE_ACC_RU[movedPiece.type]} к центру по принципам дебюта и не оставляет слабостей.`;
+  }
+  const lossText = loss >= 50000 ? 'и спасает позицию от мата' : `и сохраняет ~${(loss / 100).toFixed(1)} пешки`;
+  if (refutationSan) {
+    return `Ход ${bestSan} заранее защищает позицию от опасного ответа соперника (${refutationSan}) ${lossText}.`;
+  }
+  return `Ход ${bestSan} активнее располагает фигуры ${loss >= 50000 ? 'и не допускает мата' : `и сохраняет преимущество (~${(loss / 100).toFixed(1)} пешки)`}.`;
+}
+
 // Analyze a parsed PGN game for an 800 -> 1200 player
 export function analyzeGamePGN(parsed, playerColor = 'w', searchDepth = 2) {
   const game = new ChessGame(parsed.startFen);
   const plies = [];
-  let prevEval = 0;
 
   let blunders = 0, mistakes = 0, inaccuracies = 0, goodMoves = 0;
   let castledBy10 = false;
@@ -833,6 +876,8 @@ export function analyzeGamePGN(parsed, playerColor = 'w', searchDepth = 2) {
   for (let i = 0; i < parsed.moves.length; i++) {
     const m = parsed.moves[i];
     const fenBefore = game.fen();
+    const gameBefore = game.clone();
+    const hangingBefore = gameBefore.findHangingPieces(m.color).filter(h => h.piece !== 'p');
 
     // Compute best move before the played move
     const best = game.findBestMove(searchDepth);
@@ -843,42 +888,84 @@ export function analyzeGamePGN(parsed, playerColor = 'w', searchDepth = 2) {
     game.move(m.uci);
     const afterRes = game.findBestMove(Math.max(1, searchDepth - 1));
     const afterEval = afterRes.score;
+    const refutationMove = afterRes.move;
+    const refutationSan = refutationMove ? game.moveToSan(refutationMove) : null;
 
     // Evaluation loss for the side that just moved (positive = worse)
     const loss = m.color === 'w' ? (bestEval - afterEval) : (afterEval - bestEval);
 
     let tag = 'ok';
+    let whyBad = '';
+    let whyBetter = '';
     let comment = '';
 
     const hanging = game.findHangingPieces(m.color);
     const leftHanging = hanging.filter(h => h.piece !== 'p');
+    const oppMateScore = m.color === 'w' ? afterEval <= -80000 : afterEval >= 80000;
+    const missedOurMate = m.color === 'w' ? (bestEval >= 80000 && afterEval < 80000) : (bestEval <= -80000 && afterEval > -80000);
 
     if (best.move && best.move.uci === m.uci) {
       tag = 'best';
       if (m.color === playerColor) goodMoves++;
-      comment = 'Отличный ход — совпадает с лучшей рекомендацией движка.';
-    } else if (loss >= 260) {
+      if (m.castle) comment = 'Отличный ход! Рокировка вовремя уводит короля в безопасность.';
+      else if (m.captured) comment = `Отличный ход! Ты точно забрал ${PIECE_ACC_RU[m.captured]} — это лучшая рекомендация движка.`;
+      else comment = 'Отличный ход — совпадает с лучшей рекомендацией движка.';
+    } else if (loss >= 260 || oppMateScore || missedOurMate) {
       tag = 'blunder';
       if (m.color === playerColor) blunders++;
-      if (leftHanging.length > 0) {
+
+      if (oppMateScore && refutationSan) {
+        whyBad = refutationSan.endsWith('#')
+          ? `Ты зевнул мат в 1 ход! Соперник немедленно отвечает ${refutationSan} и выигрывает партию.`
+          : `Ты попал под форсированный мат! После твоего хода соперник начинает смертельную атаку ходом ${refutationSan}.`;
+      } else if (missedOurMate && bestSan) {
+        whyBad = `Ты упустил выигрывающий мат! В этой позиции у тебя уже был решающий удар.`;
+      } else if (refutationMove && refutationMove.captured && refutationMove.captured !== 'p') {
+        if (m.color === playerColor && leftHanging.length > 0) hangingCount++;
+        const capName = PIECE_ACC_RU[refutationMove.captured];
+        whyBad = `После твоего хода соперник отвечает ${refutationSan} и выигрывает твою фигуру (${capName} на ${refutationMove.toSq})! Проверяй ШВН перед ходом.`;
+      } else if (leftHanging.length > 0) {
         if (m.color === playerColor) hangingCount++;
         const h = leftHanging[0];
-        comment = `Зевок! Фигура (${PIECE_NAMES_RU[h.piece]} на ${h.sq}) осталась под боем без защиты. Лучше было: ${bestSan}.`;
+        whyBad = `Фигура (${PIECE_NAMES_RU[h.piece]} на ${h.sq}) осталась под боем без защиты — соперник может наказать ходом ${refutationSan || 'взятием'}.`;
+      } else if (best.move && best.move.captured && best.move.captured !== 'p') {
+        whyBad = `Ты пропустил бесплатное или выгодное взятие (${PIECE_ACC_RU[best.move.captured]} на ${best.move.toSq}) — потеря преимущества ~${(loss / 100).toFixed(1)} пешки.`;
+      } else if (refutationSan && refutationSan.includes('+')) {
+        whyBad = `Твой ход позволяет сопернику перехватить инициативу с шахом ${refutationSan} и выиграть материал (потеря ~${(loss / 100).toFixed(1)} пешки).`;
       } else {
-        comment = `Серьёзный зевок (потеря ~${(loss / 100).toFixed(1)} пешки). Проверяй ШВН перед ходом! Лучше было: ${bestSan}.`;
+        whyBad = `Серьёзная потеря позиции (~${(loss / 100).toFixed(1)} пешки)${refutationSan ? `: соперник получает сильный ответ ${refutationSan}` : ''}.`;
       }
+
+      whyBetter = explainWhyBetter(gameBefore, best.move, bestSan, hangingBefore, refutationSan, loss);
+      comment = `${whyBad} ${whyBetter}`.trim();
     } else if (loss >= 130) {
       tag = 'mistake';
       if (m.color === playerColor) mistakes++;
-      comment = `Ошибка (потеря ~${(loss / 100).toFixed(1)} пешки). Сильнее было сыграть ${bestSan}.`;
+
+      if (refutationMove && refutationMove.captured) {
+        whyBad = `Ошибка: ты позволяешь сопернику сыграть ${refutationSan} и забрать ${PIECE_ACC_RU[refutationMove.captured]} на ${refutationMove.toSq} (потеря ~${(loss / 100).toFixed(1)} пешки).`;
+      } else if (best.move && best.move.captured) {
+        whyBad = `Ты упустил возможность выиграть ${PIECE_ACC_RU[best.move.captured]} на ${best.move.toSq}.`;
+      } else if (m.piece === 'q' && m.moveNum <= 6 && !m.captured) {
+        whyBad = `Ранний выход ферзя в дебюте теряет время — соперник развивается с темпом ходом ${refutationSan || 'лёгкой фигуры'}.`;
+      } else {
+        whyBad = `Неудачный ход (потеря ~${(loss / 100).toFixed(1)} пешки)${refutationSan ? ` — у соперника появляется сильный ответ ${refutationSan}` : ''}.`;
+      }
+
+      whyBetter = explainWhyBetter(gameBefore, best.move, bestSan, hangingBefore, refutationSan, loss);
+      comment = `${whyBad} ${whyBetter}`.trim();
     } else if (loss >= 65) {
       tag = 'inaccuracy';
       if (m.color === playerColor) inaccuracies++;
-      comment = `Неточность. Более активный вариант — ${bestSan}.`;
+      whyBad = `Небольшая неточность (~${(loss / 100).toFixed(1)} пешки): ход пассивнее сильнейшего продолжения.`;
+      whyBetter = explainWhyBetter(gameBefore, best.move, bestSan, hangingBefore, refutationSan, loss);
+      comment = `${whyBad} ${whyBetter}`.trim();
     } else {
       tag = 'good';
       if (m.color === playerColor) goodMoves++;
-      comment = 'Надёжный, крепкий ход.';
+      if (m.castle) comment = 'Надёжный ход — рокировка защищает короля.';
+      else if (m.captured) comment = `Крепкое взятие (${PIECE_ACC_RU[m.captured]} на ${m.toSq}).`;
+      else comment = 'Надёжный, крепкий ход без потери позиции.';
     }
 
     // Track opening principles for the player
@@ -892,13 +979,14 @@ export function analyzeGamePGN(parsed, playerColor = 'w', searchDepth = 2) {
       fenBefore,
       evalAfter: afterEval,
       bestMove: best.move ? { fromSq: best.move.fromSq, toSq: best.move.toSq, san: bestSan } : null,
+      refutationMove: refutationMove ? { fromSq: refutationMove.fromSq, toSq: refutationMove.toSq, san: refutationSan } : null,
       loss: Math.max(0, Math.round(loss)),
       tag,
+      whyBad,
+      whyBetter,
       comment,
       hanging: leftHanging,
     });
-
-    prevEval = afterEval;
   }
 
   const tips = [];

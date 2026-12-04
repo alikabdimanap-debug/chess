@@ -1,8 +1,8 @@
-import { ChessGame, parsePGN, analyzeGamePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=2';
-import { ChessBoardUI } from './board-ui.js?v=2';
-import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=2';
-import { EXTRA_PUZZLES } from './puzzles-pack.js?v=2';
-import { OPENINGS } from './openings.js?v=2';
+import { ChessGame, parsePGN, analyzeGamePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=3';
+import { ChessBoardUI } from './board-ui.js?v=3';
+import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=3';
+import { EXTRA_PUZZLES } from './puzzles-pack.js?v=3';
+import { OPENINGS } from './openings.js?v=3';
 
 const PUZZLES = [...CORE_PUZZLES, ...EXTRA_PUZZLES];
 const STORAGE_KEY = 'chess_coach_800_1200_v1';
@@ -1104,12 +1104,13 @@ function goToAnalyzerPly(ply) {
 
   const p = plies[ply - 1];
   const g = new ChessGame(p.fenAfter);
-  const arrows = [];
-  if ((p.tag === 'blunder' || p.tag === 'mistake') && p.bestMove) {
-    arrows.push({ fromSq: p.bestMove.fromSq, toSq: p.bestMove.toSq, color: 'green' });
+  const isError = p.tag === 'blunder' || p.tag === 'mistake' || p.tag === 'inaccuracy';
+  const threatArrows = [];
+  if ((p.tag === 'blunder' || p.tag === 'mistake') && p.refutationMove) {
+    threatArrows.push({ fromSq: p.refutationMove.fromSq, toSq: p.refutationMove.toSq, color: 'red' });
   }
 
-  analyzerBoard.setGame(g, { lastMove: { fromSq: p.fromSq, toSq: p.toSq }, arrows });
+  analyzerBoard.setGame(g, { lastMove: { fromSq: p.fromSq, toSq: p.toSq }, arrows: threatArrows });
 
   const cp = Math.max(-1000, Math.min(1000, p.evalAfter));
   const whitePct = Math.round(50 + (cp / 1000) * 45);
@@ -1128,8 +1129,47 @@ function goToAnalyzerPly(ply) {
     best: 'feedback-success',
     good: 'feedback-info',
   };
+  const labelMap = {
+    blunder: '❌ Зевок',
+    mistake: '⚠️ Ошибка',
+    inaccuracy: '💡 Неточность',
+    best: '⭐ Лучший ход',
+    good: '✅ Хороший ход',
+  };
   commentEl.className = `feedback ${clsMap[p.tag] || 'feedback-info'}`;
-  commentEl.innerHTML = `<strong>Ход ${p.moveNum}${p.color === 'w' ? '.' : '...'} ${p.san}:</strong> ${p.comment}`;
+
+  if (isError && p.whyBad) {
+    const bestSan = p.bestMove?.san || '';
+    commentEl.innerHTML = `
+      <div style="margin-bottom: 6px;"><strong>${labelMap[p.tag]} · Ход ${p.moveNum}${p.color === 'w' ? '.' : '...'} ${p.san}</strong></div>
+      <div style="margin-bottom: 6px;"><b>Почему это плохо:</b> ${p.whyBad}</div>
+      ${p.whyBetter ? `<div style="margin-bottom: 8px;"><b>Зачем лучше ${bestSan}:</b> ${p.whyBetter}</div>` : ''}
+      ${p.bestMove ? `<button class="btn btn-secondary btn-sm" id="btn-compare-best">👁 Показать лучший ход (${bestSan}) до ошибки</button>` : ''}
+    `;
+
+    const cmpBtn = commentEl.querySelector('#btn-compare-best');
+    if (cmpBtn) {
+      let showingBest = false;
+      cmpBtn.addEventListener('click', () => {
+        showingBest = !showingBest;
+        if (showingBest) {
+          analyzerBoard.setGame(new ChessGame(p.fenBefore), {
+            lastMove: null,
+            arrows: [{ fromSq: p.bestMove.fromSq, toSq: p.bestMove.toSq, color: 'green' }],
+          });
+          cmpBtn.textContent = `↩ Вернуться к сыгранному ходу (${p.san})`;
+        } else {
+          analyzerBoard.setGame(new ChessGame(p.fenAfter), {
+            lastMove: { fromSq: p.fromSq, toSq: p.toSq },
+            arrows: threatArrows,
+          });
+          cmpBtn.textContent = `👁 Показать лучший ход (${bestSan}) до ошибки`;
+        }
+      });
+    }
+  } else {
+    commentEl.innerHTML = `<strong>${labelMap[p.tag] || ''} · Ход ${p.moveNum}${p.color === 'w' ? '.' : '...'} ${p.san}:</strong> ${p.comment}`;
+  }
 }
 
 // ==================== 6. RULES CHEAT SHEET ====================
