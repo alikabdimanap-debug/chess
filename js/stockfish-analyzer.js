@@ -1,9 +1,55 @@
 // Chess.com-style Game Review Analyzer powered by Stockfish 10 (Web Worker)
 // with seamless fallback to the built-in JS ChessGame engine if offline.
 
-import { ChessGame, PIECE_NAMES_RU, analyzeGamePGN } from './chess-engine.js?v=5';
+import { ChessGame, PIECE_NAMES_RU, analyzeGamePGN } from './chess-engine.js?v=6';
 
 const STOCKFISH_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js';
+
+// Common opening theory book (prefix UCI sequences -> Russian opening name)
+// Just like Chess.com Game Review: standard theory moves are marked as 📖 Book!
+const BOOK_LINES = [
+  { name: 'Итальянская партия', moves: ['e2e4','e7e5','g1f3','b8c6','f1c4','f8c5','c2c3','g8f6','d2d3','d7d6','e1g1'] },
+  { name: 'Итальянская (Защита двух коней)', moves: ['e2e4','e7e5','g1f3','b8c6','f1c4','g8f6','d2d3','f8c5','e1g1'] },
+  { name: 'Итальянская (Атака на f7)', moves: ['e2e4','e7e5','g1f3','b8c6','f1c4','g8f6','f3g5','d7d5','e4d5'] },
+  { name: 'Испанская партия (Ruy Lopez)', moves: ['e2e4','e7e5','g1f3','b8c6','f1b5','a7a6','b5a4','g8f6','e1g1'] },
+  { name: 'Шотландская партия', moves: ['e2e4','e7e5','g1f3','b8c6','d2d4','e5d4','f3d4'] },
+  { name: 'Дебют четырёх коней', moves: ['e2e4','e7e5','g1f3','b8c6','b1c3','g8f6','f1b5'] },
+  { name: 'Защита Филидора', moves: ['e2e4','e7e5','g1f3','d7d6','d2d4','g8f6','b1c3'] },
+  { name: 'Защита Филидора (Сc4)', moves: ['e2e4','e7e5','g1f3','d7d6','f1c4','f8e7','d2d4'] },
+  { name: 'Русская партия (Петрова)', moves: ['e2e4','e7e5','g1f3','g8f6','f3e5','d7d6','e5f3','f6e4'] },
+  { name: 'Венская партия', moves: ['e2e4','e7e5','b1c3','g8f6','f1c4'] },
+  { name: 'Королевский гамбит', moves: ['e2e4','e7e5','f2f4','e5f4','g1f3'] },
+  { name: 'Защита Каро-Канн (Классика)', moves: ['e2e4','c7c6','d2d4','d7d5','b1c3','d5e4','c3e4','c8f5','e4g3','f5g6'] },
+  { name: 'Защита Каро-Канн (Закрытый)', moves: ['e2e4','c7c6','d2d4','d7d5','e4e5','c8f5','g1f3','e7e6','f1e2','c6c5'] },
+  { name: 'Защита Каро-Канн (Разменный)', moves: ['e2e4','c7c6','d2d4','d7d5','e4d5','c6d5','f1d3','b8c6'] },
+  { name: 'Сицилианская защита', moves: ['e2e4','c7c5','g1f3','d7d6','d2d4','c5d4','f3d4','g8f6','b1c3'] },
+  { name: 'Сицилианская (2...Кc6)', moves: ['e2e4','c7c5','g1f3','b8c6','d2d4','c5d4','f3d4'] },
+  { name: 'Сицилианская (2...e6)', moves: ['e2e4','c7c5','g1f3','e7e6','d2d4','c5d4','f3d4'] },
+  { name: 'Французская защита', moves: ['e2e4','e7e6','d2d4','d7d5','b1c3','g8f6','e4e5'] },
+  { name: 'Французская (Закрытый)', moves: ['e2e4','e7e6','d2d4','d7d5','e4e5','c7c5','c2c3','b8c6'] },
+  { name: 'Скандинавская защита', moves: ['e2e4','d7d5','e4d5','d8d5','b1c3','d5a5'] },
+  { name: 'Защита Пирца-Уфимцева', moves: ['e2e4','d7d6','d2d4','g8f6','b1c3','g7g6'] },
+  { name: 'Ферзевый гамбит', moves: ['d2d4','d7d5','c2c4','e7e6','b1c3','g8f6'] },
+  { name: 'Славянская защита', moves: ['d2d4','d7d5','c2c4','c7c6','g1f3','g8f6'] },
+  { name: 'Лондонская система', moves: ['d2d4','d7d5','c1f4','g8f6','e2e3','e7e6','g1f3','f8d6'] },
+  { name: 'Лондонская система (1...Кf6)', moves: ['d2d4','g8f6','c1f4','d7d5','e2e3','c7c5','c2c3'] },
+  { name: 'Староиндийская защита', moves: ['d2d4','g8f6','c2c4','g7g6','b1c3','f8g7','e2e4','d7d6'] },
+  { name: 'Английское начало', moves: ['c2c4','e7e5','b1c3','g8f6','g1f3','b8c6'] },
+  { name: 'Дебют Рети', moves: ['g1f3','d7d5','d2d4','g8f6','c2c4'] },
+];
+
+function findBookOpeningName(playedUcis) {
+  for (const line of BOOK_LINES) {
+    if (playedUcis.length <= line.moves.length) {
+      let match = true;
+      for (let i = 0; i < playedUcis.length; i++) {
+        if (playedUcis[i] !== line.moves[i]) { match = false; break; }
+      }
+      if (match) return line.name;
+    }
+  }
+  return null;
+}
 
 const PIECE_ACC_RU = {
   p: 'пешку',
@@ -95,6 +141,8 @@ class StockfishWorker {
       let lastCp = 0;
       let lastMate = null;
       let lastPv = [];
+      let hasExactScore = false;
+      let searching = false;
       let finished = false;
 
       const finish = (bestUci) => {
@@ -116,21 +164,36 @@ class StockfishWorker {
         });
       };
 
-      const timer = setTimeout(() => finish(lastPv[0] || null), timeoutMs);
+      const timer = setTimeout(() => {
+        try { this.worker.postMessage('stop'); } catch (_) {}
+        finish(lastPv[0] || null);
+      }, timeoutMs);
 
       this.worker.onmessage = (e) => {
         const line = typeof e.data === 'string' ? e.data : '';
+        if (!searching) {
+          if (line.includes('readyok')) {
+            searching = true;
+            this.worker.postMessage(`position fen ${fen}`);
+            this.worker.postMessage(`go depth ${depth}`);
+          }
+          return;
+        }
         if (line.startsWith('info ') && line.includes(' score ')) {
+          const isBound = line.includes('lowerbound') || line.includes('upperbound');
+          if (isBound && hasExactScore) return;
           const mateM = line.match(/score mate (-?\d+)/);
           const cpM = line.match(/score cp (-?\d+)/);
           if (mateM) {
             lastMate = parseInt(mateM[1], 10);
+            if (!isBound) hasExactScore = true;
           } else if (cpM) {
             lastMate = null;
             lastCp = parseInt(cpM[1], 10);
+            if (!isBound) hasExactScore = true;
           }
           const pvM = line.match(/\spv\s+(.+)$/);
-          if (pvM) {
+          if (pvM && (!isBound || !lastPv.length)) {
             lastPv = pvM[1].trim().split(/\s+/);
           }
         } else if (line.startsWith('bestmove ')) {
@@ -140,8 +203,7 @@ class StockfishWorker {
       };
 
       this.worker.postMessage('stop');
-      this.worker.postMessage(`position fen ${fen}`);
-      this.worker.postMessage(`go depth ${depth}`);
+      this.worker.postMessage('isready');
     });
   }
 
@@ -227,10 +289,11 @@ function buildGameReviewResult(parsed, evals, playerColor, engineLabel) {
   const plies = [];
 
   const counts = {
-    w: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, miss: 0 },
-    b: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, miss: 0 },
+    w: { book: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, miss: 0 },
+    b: { book: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, miss: 0 },
   };
   const accList = { w: [], b: [] };
+  const playedPrefix = [];
 
   let castledBy10 = false;
   let earlyQueenOut = false;
@@ -257,6 +320,8 @@ function buildGameReviewResult(parsed, evals, playerColor, engineLabel) {
 
     // Apply played move
     game.move(m.uci);
+    playedPrefix.push(m.uci);
+    const bookName = findBookOpeningName(playedPrefix);
 
     const refUci = evAfter.bestUci;
     let refMoveObj = null;
@@ -273,9 +338,9 @@ function buildGameReviewResult(parsed, evals, playerColor, engineLabel) {
     const winAfterWhite = cpToWinPct(evAfter.cp);
     const winBeforeMover = m.color === 'w' ? winBeforeWhite : 100 - winBeforeWhite;
     const winAfterMover = m.color === 'w' ? winAfterWhite : 100 - winAfterWhite;
-    const winDrop = Math.max(0, winBeforeMover - winAfterMover);
+    const winDrop = bookName ? 0 : Math.max(0, winBeforeMover - winAfterMover);
 
-    const moveAcc = winDropToAccuracy(winDrop);
+    const moveAcc = bookName ? 100 : winDropToAccuracy(winDrop);
     accList[m.color].push(moveAcc);
 
     const cpLoss = Math.max(0, m.color === 'w' ? (evBefore.cp - evAfter.cp) : (evAfter.cp - evBefore.cp));
@@ -284,7 +349,9 @@ function buildGameReviewResult(parsed, evals, playerColor, engineLabel) {
     const leftHanging = game.findHangingPieces(m.color).filter(h => h.piece !== 'p');
 
     let tag = 'good';
-    if (bestUci === m.uci || winDrop <= 1.2) {
+    if (bookName) {
+      tag = 'book';
+    } else if (bestUci === m.uci || winDrop <= 1.5) {
       tag = 'best';
     } else if (oppMate || winDrop > 21) {
       tag = 'blunder';
@@ -306,7 +373,9 @@ function buildGameReviewResult(parsed, evals, playerColor, engineLabel) {
     let whyBetter = '';
     let comment = '';
 
-    if (tag === 'best') {
+    if (tag === 'book') {
+      comment = `Книжный ход — стандартная дебютная теория (${bookName}).`;
+    } else if (tag === 'best') {
       if (m.castle) comment = 'Лучший ход! Рокировка вовремя защищает короля и включает ладью.';
       else if (m.captured) comment = `Лучший ход! Точное взятие (${PIECE_ACC_RU[m.captured]} на ${m.toSq}) по первой линии Stockfish.`;
       else comment = 'Лучший ход — полностью совпадает с сильнейшей линией Stockfish.';
@@ -399,7 +468,7 @@ function buildGameReviewResult(parsed, evals, playerColor, engineLabel) {
       blunders: pCounts.blunder,
       mistakes: pCounts.mistake,
       inaccuracies: pCounts.inaccuracy,
-      goodMoves: pCounts.best + pCounts.excellent + pCounts.good,
+      goodMoves: pCounts.book + pCounts.best + pCounts.excellent + pCounts.good,
       castledBy10,
       earlyQueenOut,
       tips,
@@ -409,18 +478,25 @@ function buildGameReviewResult(parsed, evals, playerColor, engineLabel) {
 
 function enrichFallbackAnalysis(parsed, fallback, playerColor) {
   const counts = {
-    w: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, miss: 0 },
-    b: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, miss: 0 },
+    w: { book: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, miss: 0 },
+    b: { book: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, miss: 0 },
   };
   const accList = { w: [], b: [] };
+  const playedPrefix = [];
 
   const plies = fallback.plies.map(p => {
-    const t = p.tag in counts[p.color] ? p.tag : 'good';
+    playedPrefix.push(p.uci);
+    const bookName = findBookOpeningName(playedPrefix);
+    const t = bookName ? 'book' : (p.tag in counts[p.color] ? p.tag : 'good');
     counts[p.color][t]++;
-    const approxDrop = Math.min(40, p.loss / 15);
-    accList[p.color].push(winDropToAccuracy(approxDrop));
+    const approxDrop = bookName ? 0 : Math.min(40, p.loss / 15);
+    accList[p.color].push(bookName ? 100 : winDropToAccuracy(approxDrop));
     return {
       ...p,
+      tag: t,
+      comment: bookName ? `Книжный ход — стандартная дебютная теория (${bookName}).` : p.comment,
+      whyBad: bookName ? '' : p.whyBad,
+      whyBetter: bookName ? '' : p.whyBetter,
       winPctWhite: Math.round(cpToWinPct(p.evalAfter)),
       pvBest: p.bestMove ? [p.bestMove.san] : [],
       pvRef: p.refutationMove ? [p.refutationMove.san] : [],

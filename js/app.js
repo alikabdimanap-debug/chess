@@ -1,9 +1,9 @@
-import { ChessGame, parsePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=5';
-import { analyzeGamePro } from './stockfish-analyzer.js?v=5';
-import { ChessBoardUI } from './board-ui.js?v=5';
-import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=5';
-import { EXTRA_PUZZLES } from './puzzles-pack.js?v=5';
-import { OPENINGS } from './openings.js?v=5';
+import { ChessGame, parsePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=6';
+import { analyzeGamePro } from './stockfish-analyzer.js?v=6';
+import { ChessBoardUI } from './board-ui.js?v=6';
+import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=6';
+import { EXTRA_PUZZLES } from './puzzles-pack.js?v=6';
+import { OPENINGS } from './openings.js?v=6';
 
 const PUZZLES = [...CORE_PUZZLES, ...EXTRA_PUZZLES];
 const STORAGE_KEY = 'chess_coach_800_1200_v1';
@@ -1147,6 +1147,7 @@ function renderAnalyzerWorkspace() {
   `;
 
   const rows = [
+    ['📖 Книжный (Теория)', 'book', '#a78bfa'],
     ['⭐ Лучший', 'best', '#10b981'],
     ['👍 Отличный', 'excellent', '#34d399'],
     ['✅ Хороший', 'good', '#94a3b8'],
@@ -1181,7 +1182,7 @@ function renderAnalyzerWorkspace() {
     .map(t => `<div class="theory-item">${t}</div>`)
     .join('');
 
-  const iconMap = { blunder: '??', miss: '⁉', mistake: '?', inaccuracy: '?!', best: '★' };
+  const iconMap = { book: '📖', blunder: '??', miss: '⁉', mistake: '?', inaccuracy: '?!', best: '★' };
   const movesEl = document.getElementById('analyzer-moves');
   movesEl.innerHTML = '';
   plies.forEach((p, idx) => {
@@ -1266,6 +1267,7 @@ function goToAnalyzerPly(ply) {
     good: 'feedback-info',
   };
   const labelMap = {
+    book: '📖 Книжный ход',
     blunder: '❓❓ Зевок',
     miss: '⁉️ Упущенная победа',
     mistake: '❌ Ошибка',

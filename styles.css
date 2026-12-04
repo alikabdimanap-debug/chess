@@ -567,6 +567,7 @@ textarea:focus, input[type="text"]:focus, select:focus {
 .move-chip.tag-miss { border-color: #f97316; color: #fdba74; }
 .move-chip.tag-mistake { border-color: var(--amber); color: #fcd34d; }
 .move-chip.tag-inaccuracy { border-color: #eab308; color: #fef08a; }
+.move-chip.tag-book { border-color: #a78bfa; color: #ddd6fe; }
 .move-chip.tag-best { border-color: rgba(16,185,129,0.75); color: #6ee7b7; }
 .move-chip.tag-excellent { border-color: rgba(52,211,153,0.45); color: #a7f3d0; }
 
