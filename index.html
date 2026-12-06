@@ -2,12 +2,35 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Шахматный Тренер 800 → 1200 | Chess.com Курс</title>
-  <link rel="stylesheet" href="styles.css?v=6" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#262421" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Chess Coach" />
+  <link rel="manifest" href="manifest.json?v=7" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <title>Chess Coach 800 → 1200 | Шахматы</title>
+  <link rel="stylesheet" href="styles.css?v=8" />
 </head>
 <body>
+  <!-- Мобильная верхняя шапка (как в приложении Chess.com) -->
+  <header class="mobile-topbar">
+    <div class="mobile-brand">
+      <div class="brand-icon-sm">♞</div>
+      <div>
+        <div class="mobile-brand-title">Chess Coach</div>
+        <div class="mobile-brand-sub" id="mobile-xp">800 → 1200 Эло</div>
+      </div>
+    </div>
+    <div class="mobile-topbar-actions">
+      <span class="mobile-pct-pill" id="mobile-pct">0%</span>
+      <button class="mobile-icon-btn" id="btn-sound-toggle" title="Звук ходов" aria-label="Звук ходов">🔊</button>
+    </div>
+  </header>
+
   <div class="app-layout">
+    <!-- Десктопный сайдбар в стиле Chess.com -->
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-icon">♞</div>
@@ -18,12 +41,13 @@
       </div>
 
       <nav class="nav-list" id="nav-list">
-        <button class="nav-btn active" data-tab="dashboard">📊 Обзор и план</button>
+        <button class="nav-btn active" data-tab="dashboard">🏠 Главная</button>
+        <button class="nav-btn" data-tab="play">⚔️ Играть (800–1200)</button>
+        <button class="nav-btn" data-tab="puzzles">⚡ Задачи (64)</button>
         <button class="nav-btn" data-tab="course">📚 Курс 800 → 1200</button>
-        <button class="nav-btn" data-tab="openings">📖 Дебюты (против бота)</button>
-        <button class="nav-btn" data-tab="puzzles">⚡ Тренажёр тактики (64)</button>
-        <button class="nav-btn" data-tab="endgames">♟️ Эндшпили (против бота)</button>
-        <button class="nav-btn" data-tab="analyzer">🔍 Разбор партий (Chess.com)</button>
+        <button class="nav-btn" data-tab="openings">📖 Дебюты</button>
+        <button class="nav-btn" data-tab="endgames">♟️ Эндшпили</button>
+        <button class="nav-btn" data-tab="analyzer">🔍 Разбор (Stockfish)</button>
         <button class="nav-btn" data-tab="rules">📋 Шпаргалка роста</button>
       </nav>
 
@@ -40,8 +64,19 @@
     </aside>
 
     <main class="main-content">
+      <!-- Мобильное подменю для раздела «Обучение» -->
+      <div class="learn-subnav hidden" id="learn-subnav">
+        <button class="subnav-pill" data-tab="course">📚 Курс</button>
+        <button class="subnav-pill" data-tab="openings">📖 Дебюты</button>
+        <button class="subnav-pill" data-tab="endgames">♟️ Эндшпили</button>
+        <button class="subnav-pill" data-tab="rules">📋 Шпаргалка</button>
+      </div>
+
       <!-- 1. DASHBOARD -->
       <section id="tab-dashboard" class="tab-section"></section>
+
+      <!-- 1b. PLAY VS BOT (800-1200) -->
+      <section id="tab-play" class="tab-section hidden"></section>
 
       <!-- 2. COURSE -->
       <section id="tab-course" class="tab-section hidden"></section>
@@ -63,6 +98,30 @@
     </main>
   </div>
 
-  <script type="module" src="js/app.js?v=6"></script>
+  <!-- Нижняя панель навигации для телефона (стиль Chess.com Mobile) -->
+  <nav class="mobile-bottom-nav" id="mobile-bottom-nav" aria-label="Основная навигация">
+    <button class="bottom-nav-btn active" data-tab="dashboard" data-group="dashboard">
+      <span class="bnav-icon">🏠</span>
+      <span class="bnav-label">Главная</span>
+    </button>
+    <button class="bottom-nav-btn" data-tab="play" data-group="play">
+      <span class="bnav-icon">⚔️</span>
+      <span class="bnav-label">Играть</span>
+    </button>
+    <button class="bottom-nav-btn" data-tab="puzzles" data-group="puzzles">
+      <span class="bnav-icon">⚡</span>
+      <span class="bnav-label">Задачи</span>
+    </button>
+    <button class="bottom-nav-btn" data-tab="course" data-group="learn">
+      <span class="bnav-icon">📚</span>
+      <span class="bnav-label">Обучение</span>
+    </button>
+    <button class="bottom-nav-btn" data-tab="analyzer" data-group="analyzer">
+      <span class="bnav-icon">🔍</span>
+      <span class="bnav-label">Разбор</span>
+    </button>
+  </nav>
+
+  <script type="module" src="js/app.js?v=8"></script>
 </body>
 </html>

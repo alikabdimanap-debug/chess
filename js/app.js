@@ -1,9 +1,9 @@
-import { ChessGame, parsePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=6';
-import { analyzeGamePro } from './stockfish-analyzer.js?v=6';
-import { ChessBoardUI } from './board-ui.js?v=6';
-import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=6';
-import { EXTRA_PUZZLES } from './puzzles-pack.js?v=6';
-import { OPENINGS } from './openings.js?v=6';
+import { ChessGame, parsePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=8';
+import { analyzeGamePro } from './stockfish-analyzer.js?v=8';
+import { ChessBoardUI, playChessSound } from './board-ui.js?v=8';
+import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=8';
+import { EXTRA_PUZZLES } from './puzzles-pack.js?v=8';
+import { OPENINGS } from './openings.js?v=8';
 
 const PUZZLES = [...CORE_PUZZLES, ...EXTRA_PUZZLES];
 const STORAGE_KEY = 'chess_coach_800_1200_v1';
@@ -87,28 +87,55 @@ function updateSidebarProgress() {
   const pctEl = document.getElementById('sidebar-pct');
   const fillEl = document.getElementById('sidebar-fill');
   const xpEl = document.getElementById('sidebar-xp');
+  const mobPct = document.getElementById('mobile-pct');
+  const mobXp = document.getElementById('mobile-xp');
   if (pctEl) pctEl.textContent = `${pct}%`;
   if (fillEl) fillEl.style.width = `${pct}%`;
   if (xpEl) xpEl.textContent = `${state.xp} XP · Цель: 1200 Эло`;
+  if (mobPct) mobPct.textContent = `${pct}%`;
+  if (mobXp) mobXp.textContent = `${state.xp} XP · 800 → 1200 Эло`;
 }
 
 // Navigation
+const LEARN_TABS = new Set(['course', 'openings', 'endgames', 'rules']);
+
 function switchTab(tab) {
   currentTab = tab;
   document.querySelectorAll('.nav-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tab);
   });
+
+  // Sync mobile bottom nav
+  const activeGroup = LEARN_TABS.has(tab) ? 'learn' : tab;
+  document.querySelectorAll('.bottom-nav-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.group === activeGroup);
+  });
+
+  // Show/hide mobile Learn subnav
+  const learnSub = document.getElementById('learn-subnav');
+  if (learnSub) {
+    learnSub.classList.toggle('hidden', !LEARN_TABS.has(tab));
+    learnSub.querySelectorAll('.subnav-pill').forEach(pill => {
+      pill.classList.toggle('active', pill.dataset.tab === tab);
+    });
+  }
+
   document.querySelectorAll('.tab-section').forEach(sec => {
     sec.classList.toggle('hidden', sec.id !== `tab-${tab}`);
   });
 
   if (tab === 'dashboard') renderDashboard();
+  else if (tab === 'play') renderPlay();
   else if (tab === 'course') renderCourse();
   else if (tab === 'openings') renderOpenings();
   else if (tab === 'puzzles') renderPuzzles();
   else if (tab === 'endgames') renderEndgames();
   else if (tab === 'analyzer') renderAnalyzer();
   else if (tab === 'rules') renderRules();
+
+  if (window.innerWidth <= 960) {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
 }
 
 // ==================== 1. DASHBOARD ====================
@@ -910,6 +937,10 @@ function renderAnalyzer() {
               <option value="w">Я играл Белыми</option>
               <option value="b">Я играл Чёрными</option>
             </select>
+            <select id="analyzer-depth" style="width:auto;" title="Глубина расчёта Stockfish 16">
+              <option value="10">Быстро (глубина 10)</option>
+              <option value="13">Глубоко · Chess.com (13)</option>
+            </select>
             <button class="btn btn-primary" id="btn-run-analyze">Разобрать партию</button>
             <button class="btn btn-outline btn-sm" id="btn-sample-1">Пример 1 (800 Эло)</button>
             <button class="btn btn-outline btn-sm" id="btn-sample-2">Пример 2 (850 Эло)</button>
@@ -964,6 +995,7 @@ function renderAnalyzer() {
 
   const pgnInput = el.querySelector('#pgn-input');
   const colorSelect = el.querySelector('#analyzer-color');
+  const depthSelect = el.querySelector('#analyzer-depth');
   const sfProgBox = el.querySelector('#sf-progress');
   const sfProgText = el.querySelector('#sf-progress-text');
   const sfProgPct = el.querySelector('#sf-progress-pct');
@@ -977,9 +1009,10 @@ function renderAnalyzer() {
       alert('Не удалось прочитать ходы из PGN. Проверь формат и попробуй ещё раз.');
       return;
     }
+    const chosenDepth = Number(depthSelect?.value || 10);
     isAnalyzing = true;
     sfProgBox.classList.remove('hidden');
-    sfProgText.textContent = 'Запускаем Stockfish 10...';
+    sfProgText.textContent = 'Загружаем Stockfish 16 NNUE...';
     sfProgPct.textContent = '0%';
     sfProgFill.style.width = '0%';
 
@@ -989,7 +1022,7 @@ function renderAnalyzer() {
         sfProgText.textContent = msg;
         sfProgPct.textContent = `${pct}%`;
         sfProgFill.style.width = `${pct}%`;
-      });
+      }, chosenDepth);
       analyzedData = { parsed, analysis, playerColor };
       analyzerPly = 0;
       renderAnalyzerWorkspace();
@@ -1395,10 +1428,406 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') goToAnalyzerPly(Math.max(0, analyzerPly - 1));
 });
 
-// Wire up navigation
-document.querySelectorAll('.nav-btn').forEach(btn => {
+// ==================== 1b. PLAY VS BOT (800 -> 1200) ====================
+const BOTS = [
+  { id: 'bot800', name: 'Мартин', elo: 800, avatar: '🤖', desc: 'Иногда зевает фигуры', depth: 1, blunderChance: 0.35 },
+  { id: 'bot1000', name: 'Эмир', elo: 1000, avatar: '🦊', desc: 'Наказывает за зевки', depth: 2, blunderChance: 0.12 },
+  { id: 'bot1200', name: 'Алиса', elo: 1200, avatar: '👑', desc: 'Уверенная игра 1200+', depth: 3, blunderChance: 0.0 },
+  { id: 'pvp', name: '2 игрока', elo: 'Локально', avatar: '👥', desc: 'На одном телефоне', depth: 0, blunderChance: 0 },
+];
+
+let playState = {
+  active: false,
+  botId: 'bot1000',
+  playerColor: 'w',
+  timeControlSec: 600, // 10 min default
+  clocks: { w: 600, b: 600 },
+  clockTimer: null,
+  game: null,
+  boardUI: null,
+  movesSan: [],
+  locked: false,
+  resultText: null,
+  orientation: 'w',
+};
+
+function stopPlayClock() {
+  if (playState.clockTimer) {
+    clearInterval(playState.clockTimer);
+    playState.clockTimer = null;
+  }
+}
+
+function formatClock(sec) {
+  if (sec === null || sec === undefined) return '∞';
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function startPlayClock() {
+  stopPlayClock();
+  if (!playState.timeControlSec || playState.resultText) return;
+  playState.clockTimer = setInterval(() => {
+    if (!playState.active || playState.resultText || !playState.game) {
+      stopPlayClock();
+      return;
+    }
+    const turn = playState.game.turn;
+    playState.clocks[turn] -= 1;
+    if (playState.clocks[turn] <= 0) {
+      playState.clocks[turn] = 0;
+      playState.resultText = turn === 'w' ? 'Время вышло · Победили чёрные (0-1)' : 'Время вышло · Победили белые (1-0)';
+      stopPlayClock();
+      renderPlay();
+      return;
+    }
+    const wEl = document.getElementById('clock-w');
+    const bEl = document.getElementById('clock-b');
+    if (wEl) {
+      wEl.textContent = formatClock(playState.clocks.w);
+      wEl.classList.toggle('low', playState.clocks.w <= 30);
+    }
+    if (bEl) {
+      bEl.textContent = formatClock(playState.clocks.b);
+      bEl.classList.toggle('low', playState.clocks.b <= 30);
+    }
+  }, 1000);
+}
+
+function startNewPlayGame() {
+  stopPlayClock();
+  playState.game = new ChessGame(START_FEN);
+  playState.movesSan = [];
+  playState.resultText = null;
+  playState.locked = false;
+  playState.active = true;
+  playState.orientation = playState.botId === 'pvp' ? 'w' : playState.playerColor;
+  playState.clocks = { w: playState.timeControlSec, b: playState.timeControlSec };
+  renderPlay();
+  startPlayClock();
+
+  if (playState.botId !== 'pvp' && playState.playerColor === 'b') {
+    schedulePlayBotMove();
+  }
+}
+
+function pickPlayBotMove(game, bot) {
+  const legal = game.legalMoves();
+  if (!legal.length) return null;
+  if (bot.blunderChance > 0 && Math.random() < bot.blunderChance) {
+    return legal[Math.floor(Math.random() * legal.length)];
+  }
+  return game.findBestMove(bot.depth) || legal[0];
+}
+
+function checkPlayGameOver() {
+  const g = playState.game;
+  if (g.isCheckmate()) {
+    const winner = g.turn === 'w' ? 'Чёрные' : 'Белые';
+    playState.resultText = `Мат! Победили ${winner}`;
+    stopPlayClock();
+    return true;
+  }
+  if (g.isStalemate()) {
+    playState.resultText = 'Пат · Ничья (½-½)';
+    stopPlayClock();
+    return true;
+  }
+  if (g.legalMoves().length === 0) {
+    playState.resultText = 'Партия завершена · Ничья';
+    stopPlayClock();
+    return true;
+  }
+  return false;
+}
+
+function schedulePlayBotMove() {
+  if (playState.resultText || !playState.game) return;
+  const bot = BOTS.find(b => b.id === playState.botId) || BOTS[1];
+  playState.locked = true;
+  setTimeout(() => {
+    if (!playState.active || playState.resultText || !playState.game) return;
+    const best = pickPlayBotMove(playState.game, bot);
+    if (best) {
+      const res = playState.game.move(best);
+      if (res) {
+        playState.movesSan.push(res.san);
+        playChessSound(playState.game.inCheck(playState.game.turn) ? 'check' : (res.captured ? 'capture' : 'move'));
+        checkPlayGameOver();
+      }
+    }
+    playState.locked = false;
+    renderPlay();
+  }, 380);
+}
+
+function buildPlayPgn() {
+  const bot = BOTS.find(b => b.id === playState.botId) || BOTS[1];
+  const whiteName = playState.botId === 'pvp' ? 'Белые' : (playState.playerColor === 'w' ? 'Вы' : `${bot.name} (${bot.elo})`);
+  const blackName = playState.botId === 'pvp' ? 'Чёрные' : (playState.playerColor === 'b' ? 'Вы' : `${bot.name} (${bot.elo})`);
+  let body = '';
+  for (let i = 0; i < playState.movesSan.length; i += 2) {
+    const num = Math.floor(i / 2) + 1;
+    body += `${num}. ${playState.movesSan[i]}${playState.movesSan[i + 1] ? ' ' + playState.movesSan[i + 1] : ''} `;
+  }
+  return `[White "${whiteName}"]\n[Black "${blackName}"]\n\n${body.trim()}`;
+}
+
+function renderPlay() {
+  const el = document.getElementById('tab-play');
+  if (!el) return;
+  const bot = BOTS.find(b => b.id === playState.botId) || BOTS[1];
+
+  if (!playState.active || !playState.game) {
+    el.innerHTML = `
+      <div class="page-header">
+        <h1>⚔️ Играть в шахматы</h1>
+        <p>Тренируйся против ботов уровня 800 → 1200 или сыграй вдвоём на одном телефоне.</p>
+      </div>
+
+      <div class="card" style="max-width:560px;">
+        <h3>1. Выбери соперника</h3>
+        <div class="bot-grid">
+          ${BOTS.map(b => `
+            <button class="bot-card ${playState.botId === b.id ? 'selected' : ''}" data-bot="${b.id}">
+              <div class="bot-card-top">
+                <span>${b.avatar}</span>
+                <span>${b.name}</span>
+                <span class="badge badge-green" style="margin-left:auto;">${b.elo}</span>
+              </div>
+              <div class="bot-card-sub">${b.desc}</div>
+            </button>
+          `).join('')}
+        </div>
+
+        ${playState.botId !== 'pvp' ? `
+          <h3>2. Цвет фигур</h3>
+          <div class="btn-row" style="margin-bottom:14px;">
+            <button class="btn ${playState.playerColor === 'w' ? 'btn-primary' : 'btn-secondary'}" data-color="w">♔ Белые</button>
+            <button class="btn ${playState.playerColor === 'b' ? 'btn-primary' : 'btn-secondary'}" data-color="b">♚ Чёрные</button>
+          </div>
+        ` : ''}
+
+        <h3>${playState.botId !== 'pvp' ? '3.' : '2.'} Контроль времени</h3>
+        <div class="btn-row" style="margin-bottom:18px;">
+          <button class="btn ${playState.timeControlSec === 300 ? 'btn-primary' : 'btn-secondary'}" data-tc="300">⚡ 5 мин</button>
+          <button class="btn ${playState.timeControlSec === 600 ? 'btn-primary' : 'btn-secondary'}" data-tc="600">⏱ 10 мин</button>
+          <button class="btn ${playState.timeControlSec === 0 ? 'btn-primary' : 'btn-secondary'}" data-tc="0">∞ Без таймера</button>
+        </div>
+
+        <button class="btn btn-primary" id="btn-start-play" style="width:100%; padding:14px; font-size:16px;">▶ Начать партию</button>
+      </div>
+    `;
+
+    el.querySelectorAll('[data-bot]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        playState.botId = btn.dataset.bot;
+        renderPlay();
+      });
+    });
+    el.querySelectorAll('[data-color]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        playState.playerColor = btn.dataset.color;
+        renderPlay();
+      });
+    });
+    el.querySelectorAll('[data-tc]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        playState.timeControlSec = Number(btn.dataset.tc);
+        renderPlay();
+      });
+    });
+    el.querySelector('#btn-start-play').addEventListener('click', startNewPlayGame);
+    return;
+  }
+
+  const g = playState.game;
+  const topColor = playState.orientation === 'w' ? 'b' : 'w';
+  const bottomColor = playState.orientation;
+
+  const getPlayerMeta = (color) => {
+    if (playState.botId === 'pvp') {
+      return { name: color === 'w' ? 'Белые' : 'Чёрные', elo: 'Игрок', avatar: color === 'w' ? '♔' : '♚' };
+    }
+    if (color === playState.playerColor) {
+      return { name: 'Вы', elo: `${800 + Math.min(400, Math.floor(state.xp / 5))} Эло`, avatar: '🧑‍🎓' };
+    }
+    return { name: bot.name, elo: `${bot.elo} Эло`, avatar: bot.avatar };
+  };
+
+  const topMeta = getPlayerMeta(topColor);
+  const botMeta = getPlayerMeta(bottomColor);
+  const lastHist = g.history[g.history.length - 1];
+
+  el.innerHTML = `
+    <div class="two-col">
+      <div class="board-panel">
+        <!-- Верхний игрок -->
+        <div class="player-bar">
+          <div class="player-info">
+            <div class="player-avatar">${topMeta.avatar}</div>
+            <div>
+              <div class="player-name">${topMeta.name} <span class="player-elo">${topMeta.elo}</span></div>
+              <div class="player-captured">${g.turn === topColor && !playState.resultText ? (playState.locked ? 'Думает...' : 'Ход соперника') : ''}</div>
+            </div>
+          </div>
+          ${playState.timeControlSec ? `<div class="chess-clock ${g.turn === topColor && !playState.resultText ? 'active' : ''}" id="clock-${topColor}">${formatClock(playState.clocks[topColor])}</div>` : ''}
+        </div>
+
+        <!-- Доска -->
+        <div id="play-board-host"></div>
+
+        <!-- Нижний игрок -->
+        <div class="player-bar">
+          <div class="player-info">
+            <div class="player-avatar">${botMeta.avatar}</div>
+            <div>
+              <div class="player-name">${botMeta.name} <span class="player-elo">${botMeta.elo}</span></div>
+              <div class="player-captured">${g.turn === bottomColor && !playState.resultText ? 'Твой ход!' : ''}</div>
+            </div>
+          </div>
+          ${playState.timeControlSec ? `<div class="chess-clock ${g.turn === bottomColor && !playState.resultText ? 'active' : ''}" id="clock-${bottomColor}">${formatClock(playState.clocks[bottomColor])}</div>` : ''}
+        </div>
+
+        <!-- Полоса ходов -->
+        <div class="play-moves-strip" id="play-moves-strip">
+          ${playState.movesSan.length === 0
+            ? '<span style="font-size:12px;color:var(--text-secondary);">Сделай первый ход на доске</span>'
+            : playState.movesSan.map((san, idx) => {
+                const num = idx % 2 === 0 ? `${Math.floor(idx / 2) + 1}. ` : '';
+                return `<span class="play-move-pill ${idx === playState.movesSan.length - 1 ? 'latest' : ''}">${num}${san}</span>`;
+              }).join('')}
+        </div>
+
+        <!-- Кнопки управления -->
+        <div class="play-action-bar">
+          <button class="btn btn-secondary" id="play-undo">↩ Назад</button>
+          <button class="btn btn-secondary" id="play-flip">🔄 Повернуть</button>
+          <button class="btn btn-secondary" id="play-review">🔍 Разбор</button>
+          <button class="btn btn-outline" id="play-new">🏳 Новая</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>${playState.resultText ? '🏁 Партия окончена' : '🎯 Совет тренера 800 → 1200'}</h2>
+        ${playState.resultText ? `
+          <div class="feedback feedback-success" style="margin-bottom:14px;"><strong>${playState.resultText}</strong></div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="play-rematch">🔁 Реванш</button>
+            <button class="btn btn-secondary" id="play-review-end">🔍 Разобрать в Stockfish</button>
+            <button class="btn btn-outline" id="play-change-bot">Сменить соперника</button>
+          </div>
+        ` : `
+          <p style="font-size:14px;color:var(--text-secondary);margin-bottom:12px;">
+            Перед каждым ходом проверь 3 вещи (чек-лист <strong>ШВН</strong>):
+          </p>
+          <div class="theory-list">
+            <div class="theory-item">1. <strong>Шахи</strong> — нет ли у соперника опасного шаха?</div>
+            <div class="theory-item">2. <strong>Взятия</strong> — не оставляешь ли ты фигуру без защиты?</div>
+            <div class="theory-item">3. <strong>Нападения</strong> — что атакует последний ход соперника?</div>
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+
+  const strip = el.querySelector('#play-moves-strip');
+  if (strip) strip.scrollLeft = strip.scrollWidth;
+
+  const boardHost = el.querySelector('#play-board-host');
+  playState.boardUI = new ChessBoardUI(boardHost, {
+    game: g,
+    orientation: playState.orientation,
+    interactive: !playState.resultText && !playState.locked,
+    allowedColor: playState.botId === 'pvp' ? null : playState.playerColor,
+    lastMove: lastHist ? { fromSq: lastHist.fromSq, toSq: lastHist.toSq } : null,
+    onMove: (mv) => {
+      if (playState.locked || playState.resultText) return;
+      const res = g.move(mv);
+      if (!res) return;
+      playState.movesSan.push(res.san);
+      playChessSound(g.inCheck(g.turn) ? 'check' : (res.captured ? 'capture' : 'move'));
+      const over = checkPlayGameOver();
+      renderPlay();
+      if (!over && playState.botId !== 'pvp' && g.turn !== playState.playerColor) {
+        schedulePlayBotMove();
+      }
+    }
+  });
+
+  const openInAnalyzer = () => {
+    if (playState.movesSan.length < 2) return;
+    const pgn = buildPlayPgn();
+    const color = playState.botId === 'pvp' ? 'w' : playState.playerColor;
+    stopPlayClock();
+    switchTab('analyzer');
+    const pgnInput = document.getElementById('pgn-input');
+    const colorSel = document.getElementById('analyzer-color');
+    const runBtn = document.getElementById('btn-run-analyze');
+    if (pgnInput) pgnInput.value = pgn;
+    if (colorSel) colorSel.value = color;
+    if (runBtn) runBtn.click();
+  };
+
+  el.querySelector('#play-undo').addEventListener('click', () => {
+    if (playState.locked || playState.movesSan.length === 0) return;
+    if (playState.botId !== 'pvp' && g.turn === playState.playerColor && playState.movesSan.length >= 2) {
+      g.undo(); g.undo();
+      playState.movesSan.pop(); playState.movesSan.pop();
+    } else {
+      g.undo();
+      playState.movesSan.pop();
+    }
+    playState.resultText = null;
+    renderPlay();
+    startPlayClock();
+  });
+
+  el.querySelector('#play-flip').addEventListener('click', () => {
+    playState.orientation = playState.orientation === 'w' ? 'b' : 'w';
+    renderPlay();
+  });
+
+  el.querySelector('#play-review').addEventListener('click', openInAnalyzer);
+  el.querySelector('#play-new').addEventListener('click', () => {
+    stopPlayClock();
+    playState.active = false;
+    renderPlay();
+  });
+
+  const rematchBtn = el.querySelector('#play-rematch');
+  if (rematchBtn) rematchBtn.addEventListener('click', startNewPlayGame);
+  const reviewEndBtn = el.querySelector('#play-review-end');
+  if (reviewEndBtn) reviewEndBtn.addEventListener('click', openInAnalyzer);
+  const changeBotBtn = el.querySelector('#play-change-bot');
+  if (changeBotBtn) changeBotBtn.addEventListener('click', () => {
+    stopPlayClock();
+    playState.active = false;
+    renderPlay();
+  });
+}
+
+// Sidebar & Mobile Navigation bindings
+document.querySelectorAll('.nav-btn, .bottom-nav-btn, .subnav-pill').forEach(btn => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
+
+const soundToggleBtn = document.getElementById('btn-sound-toggle');
+if (soundToggleBtn) {
+  const syncSoundIcon = () => {
+    const muted = localStorage.getItem('chess_coach_muted') === '1';
+    soundToggleBtn.textContent = muted ? '🔇' : '🔊';
+  };
+  syncSoundIcon();
+  soundToggleBtn.addEventListener('click', () => {
+    const muted = localStorage.getItem('chess_coach_muted') === '1';
+    localStorage.setItem('chess_coach_muted', muted ? '0' : '1');
+    syncSoundIcon();
+    if (muted) playChessSound('move');
+  });
+}
 
 // Init
 updateSidebarProgress();

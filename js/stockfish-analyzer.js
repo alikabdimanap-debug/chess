@@ -1,9 +1,12 @@
 // Chess.com-style Game Review Analyzer powered by Stockfish 10 (Web Worker)
 // with seamless fallback to the built-in JS ChessGame engine if offline.
 
-import { ChessGame, PIECE_NAMES_RU, analyzeGamePGN } from './chess-engine.js?v=6';
+import { ChessGame, PIECE_NAMES_RU, analyzeGamePGN } from './chess-engine.js?v=8';
 
-const STOCKFISH_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js';
+const SF16_BASE = 'https://cdn.jsdelivr.net/npm/stockfish@16.0.0/src/';
+const SF16_JS = SF16_BASE + 'stockfish-nnue-16-single.js';
+const SF16_WASM = SF16_BASE + 'stockfish-nnue-16-single.wasm';
+const SF10_JS = 'https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js';
 
 // Common opening theory book (prefix UCI sequences -> Russian opening name)
 // Just like Chess.com Game Review: standard theory moves are marked as 📖 Book!
@@ -90,44 +93,79 @@ class StockfishWorker {
   constructor() {
     this.worker = null;
     this.ready = false;
+    this.engineName = 'Stockfish 16 NNUE';
   }
 
-  async init(timeoutMs = 5000) {
-    if (this.ready && this.worker) return true;
+  _tryStartWorker(blobCode, hashSuffix, timeoutMs) {
     return new Promise((resolve) => {
       let settled = false;
+      let w = null;
       const done = (ok) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        this.ready = ok;
-        if (!ok && this.worker) {
-          try { this.worker.terminate(); } catch (_) {}
-          this.worker = null;
+        if (!ok && w) {
+          try { w.terminate(); } catch (_) {}
+          w = null;
         }
-        resolve(ok);
+        resolve(ok ? w : null);
       };
 
       const timer = setTimeout(() => done(false), timeoutMs);
 
       try {
-        const blobCode = `importScripts('${STOCKFISH_CDN}');`;
         const blobUrl = URL.createObjectURL(new Blob([blobCode], { type: 'application/javascript' }));
-        this.worker = new Worker(blobUrl);
-        this.worker.onerror = () => done(false);
-        this.worker.onmessage = (e) => {
+        w = new Worker(hashSuffix ? `${blobUrl}#${hashSuffix}` : blobUrl);
+        w.onerror = () => done(false);
+        w.onmessage = (e) => {
           const line = typeof e.data === 'string' ? e.data : '';
           if (line.includes('uciok')) {
-            this.worker.postMessage('isready');
+            w.postMessage('isready');
           } else if (line.includes('readyok')) {
             done(true);
           }
         };
-        this.worker.postMessage('uci');
+        w.postMessage('uci');
       } catch (_) {
         done(false);
       }
     });
+  }
+
+  async init(onStatus = () => {}) {
+    if (this.ready && this.worker) return true;
+
+    // Tier 1: Stockfish 16 NNUE (single-threaded WASM, no COOP/COEP needed)
+    onStatus('Загружаем Stockfish 16 NNUE...');
+    const sf16Code = `
+      self.Module = {
+        locateFile: function(path) {
+          if (path.endsWith('.wasm')) return '${SF16_WASM}';
+          return '${SF16_BASE}' + path;
+        }
+      };
+      importScripts('${SF16_JS}');
+    `;
+    const w16 = await this._tryStartWorker(sf16Code, `${SF16_WASM},worker`, 12000);
+    if (w16) {
+      this.worker = w16;
+      this.ready = true;
+      this.engineName = 'Stockfish 16 NNUE';
+      return true;
+    }
+
+    // Tier 2: Stockfish 10 JS fallback
+    onStatus('Переключаемся на Stockfish 10...');
+    const sf10Code = `importScripts('${SF10_JS}');`;
+    const w10 = await this._tryStartWorker(sf10Code, '', 5000);
+    if (w10) {
+      this.worker = w10;
+      this.ready = true;
+      this.engineName = 'Stockfish 10';
+      return true;
+    }
+
+    return false;
   }
 
   evaluateFen(fen, depth = 10, timeoutMs = 4500) {
@@ -247,10 +285,9 @@ function explainMoveBetter(gameBefore, bestMove, bestSan, hangingBefore, refutat
 }
 
 // Main async Chess.com-style Game Review analyzer
-export async function analyzeGamePro(parsed, playerColor = 'w', onProgress = () => {}) {
+export async function analyzeGamePro(parsed, playerColor = 'w', onProgress = () => {}, requestedDepth = 10) {
   const sf = new StockfishWorker();
-  onProgress(0, parsed.moves.length, 'Подключаем Stockfish 10...');
-  const sfOk = await sf.init(4500);
+  const sfOk = await sf.init((msg) => onProgress(0, parsed.moves.length, msg));
 
   if (!sfOk) {
     // Graceful fallback to local JS engine with accuracy & counts added
@@ -260,25 +297,25 @@ export async function analyzeGamePro(parsed, playerColor = 'w', onProgress = () 
   }
 
   try {
-    const depth = parsed.moves.length > 70 ? 8 : 10;
+    const depth = Math.max(8, Math.min(14, Number(requestedDepth) || 10));
     const fens = [parsed.startFen, ...parsed.moves.map(m => m.fenAfter)];
     const evals = [];
 
     for (let i = 0; i < fens.length; i++) {
-      onProgress(i, fens.length - 1, `Stockfish 10 (глубина ${depth}): ход ${i} из ${fens.length - 1}...`);
+      onProgress(i, fens.length - 1, `${sf.engineName} (глубина ${depth}): ход ${i} из ${fens.length - 1}...`);
       const gCheck = new ChessGame(fens[i]);
       if (gCheck.isCheckmate()) {
         const whiteWon = gCheck.turn === 'b';
-        evals.push({ cp: whiteWon ? 90000 : -90000, mate: whiteWon ? 0 : 0, bestUci: null, pv: [] });
+        evals.push({ cp: whiteWon ? 90000 : -90000, mate: 0, bestUci: null, pv: [] });
       } else if (gCheck.isStalemate() || gCheck.isInsufficientMaterial()) {
         evals.push({ cp: 0, mate: null, bestUci: null, pv: [] });
       } else {
-        const res = await sf.evaluateFen(fens[i], depth);
+        const res = await sf.evaluateFen(fens[i], depth, depth >= 12 ? 8000 : 5000);
         evals.push(res || { cp: 0, mate: null, bestUci: null, pv: [] });
       }
     }
 
-    return buildGameReviewResult(parsed, evals, playerColor, `Stockfish 10 · глубина ${depth}`);
+    return buildGameReviewResult(parsed, evals, playerColor, `${sf.engineName} · глубина ${depth}`);
   } finally {
     sf.terminate();
   }
