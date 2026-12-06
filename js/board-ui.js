@@ -2,8 +2,44 @@
 // Supports click-to-move, drag-and-drop, legal move dots, last-move & check highlights,
 // SVG arrows (hints / best moves), board flip, and pawn promotion picker.
 
-import { FILES, RANKS, idxToSq, sqToIdx } from './chess-engine.js';
-import { getPieceSvg } from './pieces-svg.js';
+import { FILES, RANKS, idxToSq, sqToIdx } from './chess-engine.js?v=7';
+import { getPieceSvg } from './pieces-svg.js?v=7';
+
+let _audioCtx = null;
+export function playChessSound(kind = 'move') {
+  if (localStorage.getItem('chess_coach_muted') === '1') return;
+  try {
+    if (!_audioCtx) _audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (_audioCtx.state === 'suspended') _audioCtx.resume();
+    const now = _audioCtx.currentTime;
+    const osc = _audioCtx.createOscillator();
+    const gain = _audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(_audioCtx.destination);
+    if (kind === 'capture') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(150, now);
+      osc.frequency.exponentialRampToValueAtTime(55, now + 0.085);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      osc.start(now); osc.stop(now + 0.095);
+    } else if (kind === 'check') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(340, now + 0.13);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.start(now); osc.stop(now + 0.15);
+    } else {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(195, now);
+      osc.frequency.exponentialRampToValueAtTime(92, now + 0.055);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.start(now); osc.stop(now + 0.065);
+    }
+  } catch (_) {}
+}
 
 export class ChessBoardUI {
   constructor(container, options = {}) {
@@ -143,6 +179,60 @@ export class ChessBoardUI {
             pEl.addEventListener('dragend', () => {
               pEl.classList.remove('dragging');
             });
+
+            // Smooth touch drag-and-drop for phones (iOS / Android)
+            pEl.addEventListener('touchstart', (e) => {
+              if (!this.interactive || e.touches.length !== 1) return;
+              const startTouch = e.touches[0];
+              const startX = startTouch.clientX;
+              const startY = startTouch.clientY;
+              let dragging = false;
+              let ghost = null;
+
+              const onTouchMove = (ev) => {
+                const t = ev.touches[0];
+                if (!t) return;
+                if (!dragging && Math.hypot(t.clientX - startX, t.clientY - startY) > 10) {
+                  dragging = true;
+                  this.selectedSq = sq;
+                  this.legalTargets = this.game.legalMoves(sq);
+                  pEl.classList.add('dragging');
+                  ghost = document.createElement('div');
+                  ghost.className = 'touch-drag-ghost';
+                  ghost.innerHTML = getPieceSvg(piece.color, piece.type);
+                  document.body.appendChild(ghost);
+                }
+                if (dragging && ghost) {
+                  ev.preventDefault();
+                  ghost.style.left = `${t.clientX}px`;
+                  ghost.style.top = `${t.clientY}px`;
+                }
+              };
+
+              const onTouchEnd = (ev) => {
+                window.removeEventListener('touchmove', onTouchMove);
+                window.removeEventListener('touchend', onTouchEnd);
+                window.removeEventListener('touchcancel', onTouchEnd);
+                if (ghost) ghost.remove();
+                pEl.classList.remove('dragging');
+                if (dragging) {
+                  const t = ev.changedTouches[0];
+                  if (t) {
+                    const targetEl = document.elementFromPoint(t.clientX, t.clientY)?.closest('.square');
+                    const targetSq = targetEl?.dataset?.sq;
+                    if (targetSq && targetSq !== sq) {
+                      this._attemptMove(sq, targetSq);
+                      return;
+                    }
+                  }
+                  this.render();
+                }
+              };
+
+              window.addEventListener('touchmove', onTouchMove, { passive: false });
+              window.addEventListener('touchend', onTouchEnd);
+              window.addEventListener('touchcancel', onTouchEnd);
+            }, { passive: true });
           }
           sqEl.appendChild(pEl);
         }
