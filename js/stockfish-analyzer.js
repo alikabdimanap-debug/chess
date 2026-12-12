@@ -1,7 +1,7 @@
 // Chess.com-style Game Review Analyzer powered by Stockfish 10 (Web Worker)
 // with seamless fallback to the built-in JS ChessGame engine if offline.
 
-import { ChessGame, PIECE_NAMES_RU, analyzeGamePGN } from './chess-engine.js?v=8';
+import { ChessGame, PIECE_NAMES_RU, analyzeGamePGN } from './chess-engine.js?v=9';
 
 const SF16_BASE = 'https://cdn.jsdelivr.net/npm/stockfish@16.0.0/src/';
 const SF16_JS = SF16_BASE + 'stockfish-nnue-16-single.js';

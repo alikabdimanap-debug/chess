@@ -1,9 +1,9 @@
-import { ChessGame, parsePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=8';
-import { analyzeGamePro } from './stockfish-analyzer.js?v=8';
-import { ChessBoardUI, playChessSound } from './board-ui.js?v=8';
-import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=8';
-import { EXTRA_PUZZLES } from './puzzles-pack.js?v=8';
-import { OPENINGS } from './openings.js?v=8';
+import { ChessGame, parsePGN, START_FEN, PIECE_NAMES_RU } from './chess-engine.js?v=9';
+import { analyzeGamePro } from './stockfish-analyzer.js?v=9';
+import { ChessBoardUI, playChessSound } from './board-ui.js?v=9';
+import { MODULES, PUZZLES as CORE_PUZZLES, ENDGAME_DRILLS, SAMPLE_GAMES } from './curriculum.js?v=9';
+import { EXTRA_PUZZLES } from './puzzles-pack.js?v=9';
+import { OPENINGS } from './openings.js?v=9';
 
 const PUZZLES = [...CORE_PUZZLES, ...EXTRA_PUZZLES];
 const STORAGE_KEY = 'chess_coach_800_1200_v1';
